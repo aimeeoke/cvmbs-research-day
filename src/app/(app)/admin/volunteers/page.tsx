@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { HandHeart } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { AdminVolunteersBrowser, type EventSignupRow, type JudgeRow } from './volunteers-browser'
+import { computeJudgeNeeds } from './judge-needs'
 
 export const metadata = { title: 'Volunteers · Admin' }
 export const dynamic = 'force-dynamic'
@@ -23,28 +24,37 @@ export default async function AdminVolunteersPage() {
     )
   }
 
-  const [{ data: rolesRaw }, { data: signupsRaw }, { data: judgesRaw }] =
-    await Promise.all([
-      supabase
-        .from('volunteer_roles')
-        .select('id, phase, time_label, description, min_count, sort_order')
-        .eq('event_id', event.id)
-        .order('sort_order'),
-      supabase
-        .from('volunteer_signups')
-        .select(
-          `id, role_id, user_id, display_name, phone, created_at,
-           profile:profiles!volunteer_signups_user_id_fkey(first_name, last_name, full_name, email)`
-        )
-        .order('created_at'),
-      supabase
-        .from('judge_registrations')
-        .select(
-          'id, first_name, last_name, email, eligibility, detailed_role, preferred_time_slots, preferred_formats, conflicts, cancelled_at, status, status_set_at, created_at'
-        )
-        .eq('event_id', event.id)
-        .order('created_at'),
-    ])
+  const [
+    { data: rolesRaw },
+    { data: signupsRaw },
+    { data: judgesRaw },
+    { data: submissionsRaw },
+  ] = await Promise.all([
+    supabase
+      .from('volunteer_roles')
+      .select('id, phase, time_label, description, min_count, sort_order')
+      .eq('event_id', event.id)
+      .order('sort_order'),
+    supabase
+      .from('volunteer_signups')
+      .select(
+        `id, role_id, user_id, display_name, phone, created_at,
+         profile:profiles!volunteer_signups_user_id_fkey(first_name, last_name, full_name, email)`
+      )
+      .order('created_at'),
+    supabase
+      .from('judge_registrations')
+      .select(
+        'id, first_name, last_name, email, eligibility, detailed_role, preferred_time_slots, preferred_formats, conflicts, cancelled_at, status, status_set_at, created_at'
+      )
+      .eq('event_id', event.id)
+      .order('created_at'),
+    supabase
+      .from('submissions')
+      .select('classification, session_preference, status')
+      .eq('event_id', event.id)
+      .in('status', ['submitted', 'finalized']),
+  ])
 
   type SignupRaw = {
     id: string
@@ -131,6 +141,17 @@ export default async function AdminVolunteersPage() {
     created_at: j.created_at,
   }))
 
+  const judgeNeeds = computeJudgeNeeds({
+    submissions: (submissionsRaw ?? []) as Array<{
+      classification: string | null
+      session_preference: string | null
+    }>,
+    judges: judges.map((j) => ({
+      eligibility: j.eligibility,
+      cancelled_at: j.cancelled_at,
+    })),
+  })
+
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
       <div>
@@ -150,7 +171,11 @@ export default async function AdminVolunteersPage() {
         </p>
       </div>
 
-      <AdminVolunteersBrowser eventRoles={eventRoles} judges={judges} />
+      <AdminVolunteersBrowser
+        eventRoles={eventRoles}
+        judges={judges}
+        judgeNeeds={judgeNeeds}
+      />
     </div>
   )
 }

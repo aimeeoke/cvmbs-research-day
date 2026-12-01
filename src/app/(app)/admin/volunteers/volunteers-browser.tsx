@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import { adminRemoveVolunteer, setJudgeStatus } from './actions'
+import type { JudgeNeeds } from './judge-needs'
 
 export type EventSignupRow = {
   id: string
@@ -64,9 +65,11 @@ const JUDGE_STATUSES: Array<{
 export function AdminVolunteersBrowser({
   eventRoles,
   judges,
+  judgeNeeds,
 }: {
   eventRoles: EventRole[]
   judges: JudgeRow[]
+  judgeNeeds: JudgeNeeds
 }) {
   const [tab, setTab] = useState<Tab>('event')
   const judgeStatusCounts = JUDGE_STATUSES.reduce(
@@ -95,9 +98,150 @@ export function AdminVolunteersBrowser({
       {tab === 'event' ? (
         <EventTab roles={eventRoles} />
       ) : (
-        <JudgeTab judges={judges} statusCounts={judgeStatusCounts} />
+        <JudgeTab
+          judges={judges}
+          statusCounts={judgeStatusCounts}
+          needs={judgeNeeds}
+        />
       )}
     </div>
+  )
+}
+
+function JudgeNeedsCard({ needs }: { needs: JudgeNeeds }) {
+  const gap = needs.totalJudgesNeeded - needs.currentSignups
+  const shortfall = Math.max(0, gap)
+  return (
+    <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 space-y-4">
+      <div className="flex items-baseline justify-between gap-2 flex-wrap">
+        <div>
+          <h2 className="text-base font-semibold text-gray-900">
+            🧮 Judges needed
+          </h2>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Based on {needs.totalSubmissions} submissions
+            {' '}({needs.undergrads} undergrad · {needs.nonUndergrads} other)
+            {' · '}assumes 32 oral presenters (16 per session).
+          </p>
+        </div>
+        <div className="text-right">
+          <div className="text-xs uppercase tracking-wide text-gray-500">
+            Total judges needed
+          </div>
+          <div className="text-4xl font-bold text-[#1E4D2B] tabular-nums">
+            {needs.totalJudgesNeeded}
+          </div>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs uppercase tracking-wide text-gray-500">
+              <th className="py-1 pr-3">Session</th>
+              <th className="py-1 pr-3 text-right">Posters</th>
+              <th className="py-1 pr-3 text-right">Judges needed</th>
+              <th className="py-1 pr-3 text-right">Posters / judge</th>
+              <th className="py-1 pr-3">Eligibility</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            <tr>
+              <td className="py-1 pr-3 text-gray-900">Oral (4 time slots)</td>
+              <td className="py-1 pr-3 text-right text-gray-500">—</td>
+              <td className="py-1 pr-3 text-right font-semibold text-gray-900 tabular-nums">
+                {needs.judgesForOral}
+              </td>
+              <td className="py-1 pr-3 text-right text-gray-500">2 / slot</td>
+              <td className="py-1 pr-3 text-gray-700">Faculty only</td>
+            </tr>
+            <tr>
+              <td className="py-1 pr-3 text-gray-900">Undergrad posters</td>
+              <td className="py-1 pr-3 text-right text-gray-700 tabular-nums">
+                {needs.undergradPosters}
+              </td>
+              <td className="py-1 pr-3 text-right font-semibold text-gray-900 tabular-nums">
+                {needs.judgesForUndergrad}
+              </td>
+              <td className="py-1 pr-3 text-right text-gray-500">max 3</td>
+              <td className="py-1 pr-3 text-gray-700">
+                Faculty / advanced / early
+              </td>
+            </tr>
+            <tr>
+              <td className="py-1 pr-3 text-gray-900">Session I posters</td>
+              <td className="py-1 pr-3 text-right text-gray-700 tabular-nums">
+                {needs.session1Posters}
+              </td>
+              <td className="py-1 pr-3 text-right font-semibold text-gray-900 tabular-nums">
+                {needs.judgesForS1}
+              </td>
+              <td className="py-1 pr-3 text-right text-gray-500">max 5</td>
+              <td className="py-1 pr-3 text-gray-700">Faculty / advanced</td>
+            </tr>
+            <tr>
+              <td className="py-1 pr-3 text-gray-900">Session II posters</td>
+              <td className="py-1 pr-3 text-right text-gray-700 tabular-nums">
+                {needs.session2Posters}
+              </td>
+              <td className="py-1 pr-3 text-right font-semibold text-gray-900 tabular-nums">
+                {needs.judgesForS2}
+              </td>
+              <td className="py-1 pr-3 text-right text-gray-500">max 5</td>
+              <td className="py-1 pr-3 text-gray-700">Faculty / advanced</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div
+        className={`rounded-md border px-3 py-2 text-sm ${
+          shortfall > 0
+            ? 'bg-amber-50 border-amber-200 text-amber-900'
+            : 'bg-green-50 border-green-200 text-green-900'
+        }`}
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <span className="font-semibold">
+              Signed up: {needs.currentSignups}
+            </span>
+            <span className="text-xs ml-2">
+              ({needs.facultyCount} faculty · {needs.advancedCount} advanced
+              {' · '}
+              {needs.earlyCount} early trainee)
+            </span>
+          </div>
+          <div className="font-semibold">
+            {shortfall > 0
+              ? `Need ${shortfall} more`
+              : `Target met (${-gap} over)`}
+          </div>
+        </div>
+      </div>
+
+      <details className="text-xs text-gray-500">
+        <summary className="cursor-pointer">How this is calculated</summary>
+        <ul className="mt-1 pl-4 list-disc space-y-0.5">
+          <li>
+            Oral: 2 judges × 4 time slots = 8, faculty only.
+          </li>
+          <li>
+            Posters = total submissions − 32 oral. Undergrad submissions
+            always go to the undergrad poster session.
+          </li>
+          <li>
+            Session I / II split: non-undergrads by their session preference.
+            &ldquo;No preference&rdquo; split 50/50 across sessions. 16 oral
+            slots deducted from each side.
+          </li>
+          <li>
+            Each poster gets 2 judges. Max load: 3 posters per undergrad-session
+            judge, 5 posters per Session I/II judge.
+          </li>
+        </ul>
+      </details>
+    </section>
   )
 }
 
@@ -256,15 +400,19 @@ function EventRoleCard({ role }: { role: EventRole }) {
 function JudgeTab({
   judges,
   statusCounts,
+  needs,
 }: {
   judges: JudgeRow[]
   statusCounts: Record<JudgeRow['status'], number>
+  needs: JudgeNeeds
 }) {
   const activeJudges = judges.filter((j) => !j.cancelled_at)
   const cancelledJudges = judges.filter((j) => j.cancelled_at)
 
   return (
     <div className="space-y-4">
+      <JudgeNeedsCard needs={needs} />
+
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {JUDGE_STATUSES.map((s) => (
           <div

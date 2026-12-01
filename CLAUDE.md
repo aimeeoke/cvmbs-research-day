@@ -8,7 +8,47 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Oct 13, 2026 (end of leaderboard sprint day 2)
+### ▶️ Resume HERE — Dec 1, 2026 (oral-review tool shipped)
+
+Interactive committee tool for picking the 32 oral presenters now
+lives at `/admin/oral-review` (admin + committee_member). Replaces
+the earlier "Committee review" CSV workflow at `/admin/abstracts`
+— the CSV still exists as a fallback, but the active page is now
+the intended entry point.
+
+Shape:
+- **Auto-filter runs server-side.** Removed before the committee ever
+  sees the list: `preferred_presentation_type` in ('Poster only',
+  'No preference'), `classification` in ('Undergraduate Student',
+  'Research Staff'), and prior oral presenters
+  (`previously_presented AND previous_format='Oral'`). Only
+  submitted + finalized abstracts are candidates.
+- **Checkbox-driven selection** persists to `oral_review_selections`
+  table — shared state so the two faculty committee members see
+  each other's picks and can resume.
+- **Sticky live summary panel** at top: total /32 (red if >32),
+  science-category mix (basic/clinical/translational target
+  ~50/25/25), Early/Advanced stage mix, Early-preference count /16
+  (red if >16), Late-preference count /16 (red if >16). Last two
+  are the "time preference flag" — if either session's preference
+  count exceeds its 16-slot capacity, the summary explains how
+  many presenters will have to flip sessions.
+- **Trimmed columns vs. CSV.** No abstract ID, status, dates, emails,
+  affiliations, abstract body, funding, coauthors, byline, submitter.
+  Only what the committee reads to make the call: presenter + class
+  + dept/program + science type + stage + session pref + prior-RD
+  badge + title + mentor(s).
+- Migration `2026-12-01_oral_review_selections.sql` must be run in
+  Supabase before this works in prod. Not yet pushed.
+
+Next on resume: Aimee runs the migration in Supabase, walks through
+the page in-browser with real data, then decides whether to iterate
+(e.g. per-row Early/Late assignment with override flag, if the
+pref-count-only view isn't granular enough).
+
+---
+
+### Previous resume — Oct 13, 2026 (end of leaderboard sprint day 2)
 
 Read `tasks/leaderboard-handoff-2026-10-13.md` FIRST. It covers what
 shipped in the Oct 13 session: secret achievements, Supabase key
@@ -517,6 +557,7 @@ Applied here for Green Labs certification PDFs.
 18. `supabase/migrations/2026-10-12_guild_cohorts.sql` — Oct 12, 2026 — Guild Showdown cohort size columns
 19. `supabase/migrations/2026-10-13_platinum_mentoring_flag.sql` — Oct 13, 2026 — show_platinum_mentoring flag
 20. `supabase/migrations/2026-10-13_dept_turnout_flag.sql` — Oct 13, 2026 — show_dept_turnout flag
+21. `supabase/migrations/2026-12-01_oral_review_selections.sql` — Dec 1, 2026 — oral_review_selections table + RLS (admin OR committee_member)
 
 ### Deploy
 - [x] **Sep 28, 2026 — Vercel cutover done.** `researchday.vercel.app`

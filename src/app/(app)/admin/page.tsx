@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { FileText, Gamepad2, Inbox, Leaf, ShieldCheck, TrendingUp, Users } from 'lucide-react'
+import { FileText, Gamepad2, Inbox, Leaf, Mic, ShieldCheck, TrendingUp, Users } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/auth'
 
@@ -20,6 +20,7 @@ export default async function AdminHome() {
     { count: unlinkedAuthors },
     { count: pendingCerts },
     { count: badgeOverrides },
+    { count: oralSelections },
   ] = await Promise.all([
     supabase
       .from('role_requests')
@@ -42,6 +43,9 @@ export default async function AdminHome() {
       .select('id', { count: 'exact', head: true })
       .is('verified_at', null),
     supabase.from('badge_overrides').select('id', { count: 'exact', head: true }),
+    supabase
+      .from('oral_review_selections')
+      .select('submission_id', { count: 'exact', head: true }),
   ])
 
   return (
@@ -74,6 +78,13 @@ export default async function AdminHome() {
           title="Abstracts overview"
           badge={totalSubmissions ?? undefined}
           hint="Every submission across all statuses, filterable, with click-in view."
+        />
+        <AdminCard
+          href="/admin/oral-review"
+          icon={<Mic size={22} />}
+          title="Oral review"
+          badge={oralSelections ?? undefined}
+          hint="Curated list of candidates for the 32 oral slots. Pre-filters out poster preferences, no-prefs, undergrads, Research Staff, and prior oral presenters. Live counters show science-category mix and Early/Late capacity."
         />
         <AdminCard
           href="/admin/names"

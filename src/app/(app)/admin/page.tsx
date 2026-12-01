@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { FileText, Gamepad2, Inbox, Leaf, Mic, ShieldCheck, TrendingUp, Users } from 'lucide-react'
+import { FileText, Gamepad2, HandHeart, Inbox, Leaf, Mic, ShieldCheck, TrendingUp, Users } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/auth'
 
@@ -21,6 +21,8 @@ export default async function AdminHome() {
     { count: pendingCerts },
     { count: badgeOverrides },
     { count: oralSelections },
+    { count: pendingJudges },
+    { count: eventVolunteers },
   ] = await Promise.all([
     supabase
       .from('role_requests')
@@ -46,6 +48,14 @@ export default async function AdminHome() {
     supabase
       .from('oral_review_selections')
       .select('submission_id', { count: 'exact', head: true }),
+    supabase
+      .from('judge_registrations')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'pending')
+      .is('cancelled_at', null),
+    supabase
+      .from('volunteer_signups')
+      .select('id', { count: 'exact', head: true }),
   ])
 
   return (
@@ -87,6 +97,15 @@ export default async function AdminHome() {
           hint="Curated list of candidates for the 32 oral slots. Pre-filters out poster preferences, no-prefs, undergrads, Research Staff, and prior oral presenters. Live counters show science-category mix and Early/Late capacity."
         />
         <AdminCard
+          href="/admin/volunteers"
+          icon={<HandHeart size={22} />}
+          title="Volunteers"
+          badge={
+            (pendingJudges ?? 0) + (eventVolunteers ?? 0) || undefined
+          }
+          hint={buildVolunteersHint(pendingJudges, eventVolunteers)}
+        />
+        <AdminCard
           href="/admin/names"
           icon={<Users size={22} />}
           title="Author names"
@@ -118,6 +137,21 @@ export default async function AdminHome() {
       </div>
     </div>
   )
+}
+
+function buildVolunteersHint(
+  pendingJudges: number | null,
+  eventVolunteers: number | null
+): string {
+  const parts: string[] = []
+  const p = pendingJudges ?? 0
+  const e = eventVolunteers ?? 0
+  if (p) parts.push(`${p} judge${p === 1 ? '' : 's'} pending review`)
+  if (e) parts.push(`${e} event helper sign-up${e === 1 ? '' : 's'}`)
+  if (parts.length === 0) {
+    return 'Judge sign-ups + event-helper station sign-ups. Phone numbers only visible here.'
+  }
+  return parts.join(' · ')
 }
 
 function buildRequestsHint(

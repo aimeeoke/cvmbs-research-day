@@ -4,7 +4,7 @@ import {
   Trophy,
   Calendar,
   FileText,
-  Gavel,
+  HandHeart,
   Gamepad2,
   Leaf,
   Settings,
@@ -43,7 +43,12 @@ export const publicNav: NavItem[] = [
 /** Nav items only signed-in participants see (above public). */
 export const authNav: NavItem[] = [
   { href: '/abstracts', label: 'Abstract Portal', icon: FileText, match: startsWith('/abstracts') },
-  { href: '/judge', label: 'Volunteer to Judge', icon: Gavel, match: startsWith('/judge') },
+  {
+    href: '/volunteer',
+    label: 'Volunteer',
+    icon: HandHeart,
+    match: (p) => startsWith('/volunteer')(p) || startsWith('/judge')(p),
+  },
 ]
 
 /** Presenter-only "game mode" items. Shown ONLY to users who are the

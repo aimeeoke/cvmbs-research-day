@@ -58,7 +58,7 @@ export default async function JudgePage() {
     ? await supabase
         .from('judge_registrations')
         .select(
-          'first_name, last_name, email, eligibility, detailed_role, preferred_time_slots, preferred_formats, conflicts, cancelled_at'
+          'first_name, last_name, email, eligibility, detailed_role, preferred_time_slots, preferred_formats, conflicts, cancelled_at, status'
         )
         .eq('event_id', event.id)
         .eq('user_id', user.id)
@@ -70,6 +70,11 @@ export default async function JudgePage() {
         ...existing,
         eligibility: existing.eligibility as JudgeEligibility,
         preferred_formats: existing.preferred_formats as JudgeFormat[],
+        status: (existing.status ?? 'pending') as
+          | 'pending'
+          | 'approved'
+          | 'backup'
+          | 'declined',
       }
     : null
 

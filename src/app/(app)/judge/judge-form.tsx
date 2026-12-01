@@ -75,6 +75,45 @@ type ExistingRegistration = {
   preferred_formats: JudgeFormat[]
   conflicts: string | null
   cancelled_at: string | null
+  status: 'pending' | 'approved' | 'backup' | 'declined'
+}
+
+function StatusBanner({
+  status,
+}: {
+  status: 'pending' | 'approved' | 'backup' | 'declined'
+}) {
+  const palette = {
+    pending: {
+      cls: 'bg-blue-50 border-blue-200 text-blue-900',
+      title: 'Thanks for volunteering — your sign-up is in review.',
+      body: 'A committee member will confirm your assignment soon. You do not need to sign up again; we have your info.',
+    },
+    approved: {
+      cls: 'bg-green-50 border-green-200 text-green-900',
+      title: 'You are confirmed as a primary judge.',
+      body: 'You will get your abstract assignments closer to the event.',
+    },
+    backup: {
+      cls: 'bg-amber-50 border-amber-200 text-amber-900',
+      title: 'You are confirmed as a backup judge.',
+      body: 'We may contact you day-of if a primary judge drops. Thanks for being flexible!',
+    },
+    declined: {
+      cls: 'bg-gray-50 border-gray-200 text-gray-800',
+      title: 'We have more judges than we need this year.',
+      body: 'Thanks so much for offering — we will keep your info for next year.',
+    },
+  }[status]
+  return (
+    <div
+      className={`rounded-md border px-3 py-2 text-sm ${palette.cls}`}
+      role="status"
+    >
+      <div className="font-semibold">{palette.title}</div>
+      <div className="mt-0.5">{palette.body}</div>
+    </div>
+  )
 }
 
 type Props = {
@@ -244,6 +283,7 @@ export function JudgeForm({
         </p>
       </div>
 
+      {existing && <StatusBanner status={existing.status} />}
       {banner && <Banner {...banner} />}
 
       <Section title="Your details">

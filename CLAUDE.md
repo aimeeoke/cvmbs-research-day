@@ -8,7 +8,43 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Dec 1, 2026 (oral-review tool shipped)
+### ▶️ Resume HERE — Dec 1, 2026 (volunteer tooling shipped)
+
+Volunteer tab now has two options: Judge (existing /judge form) and
+Event helpers (new /volunteer/event). Admin side lives at
+/admin/volunteers with two tabs.
+
+Shape:
+- Sidebar entry renamed "Volunteer to Judge" → "Volunteer", pointing at
+  the new /volunteer landing page. /judge still exists at the same URL
+  so deep links (leaderboard, old emails) keep working; nav match
+  treats /judge as part of /volunteer so the sidebar entry stays
+  highlighted.
+- /volunteer/event is sign-up-genius style: roles listed by phase
+  (setup / event / cleanup), each role shows min_count primary + min_count
+  backup slots (so 2× min_count total). Sign-up order determines
+  primary vs. backup label. Collects phone number — stored in
+  volunteer_signups but only ever rendered on /admin/volunteers.
+- Judge sign-ups now have a status (pending/approved/backup/declined,
+  default pending). A banner on /judge shows the status on return
+  visits so people stop panic re-signing. /admin/volunteers has a
+  per-row status dropdown.
+
+Three new migrations must be run in order:
+1. 2026-12-01_volunteer_roles.sql (seeds 17 rows for the active event)
+2. 2026-12-01_volunteer_signups.sql
+3. 2026-12-01_judge_status.sql
+
+If the 17 role rows need editing after seed, do it directly in Supabase
+— no admin CRUD UI for volunteer_roles yet (YAGNI; one-off per year).
+
+Next on resume: Aimee runs the three migrations in Supabase, test-signs
+up in-browser, and gives the UI a once-over. Judge-assignment tooling
+(who judges what) is still deferred per the original plan.
+
+---
+
+### Previous resume — Dec 1, 2026 (oral-review tool shipped)
 
 Interactive committee tool for picking the 32 oral presenters now
 lives at `/admin/oral-review` (admin + committee_member). Replaces
@@ -558,6 +594,9 @@ Applied here for Green Labs certification PDFs.
 19. `supabase/migrations/2026-10-13_platinum_mentoring_flag.sql` — Oct 13, 2026 — show_platinum_mentoring flag
 20. `supabase/migrations/2026-10-13_dept_turnout_flag.sql` — Oct 13, 2026 — show_dept_turnout flag
 21. `supabase/migrations/2026-12-01_oral_review_selections.sql` — Dec 1, 2026 — oral_review_selections table + RLS (admin OR committee_member)
+22. `supabase/migrations/2026-12-01_volunteer_roles.sql` — Dec 1, 2026 — volunteer_roles table seeded with 17 event-helper stations for 2027
+23. `supabase/migrations/2026-12-01_volunteer_signups.sql` — Dec 1, 2026 — volunteer_signups table (phone collected, admin-only visibility)
+24. `supabase/migrations/2026-12-01_judge_status.sql` — Dec 1, 2026 — judge_registrations.status column (pending/approved/backup/declined) + audit cols
 
 ### Deploy
 - [x] **Sep 28, 2026 — Vercel cutover done.** `researchday.vercel.app`

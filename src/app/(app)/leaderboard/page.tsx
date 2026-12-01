@@ -11,7 +11,6 @@ import { getPlatinumMentoring } from '@/lib/leaderboard/platinum'
 import { getDeptTurnout } from '@/lib/leaderboard/dept-turnout'
 import { getPlayerCardData } from '@/lib/leaderboard/player'
 import AutoRefresh from '@/components/leaderboard/auto-refresh'
-import Thermometer from '@/components/leaderboard/thermometer'
 import GuildShowdown from '@/components/leaderboard/guild-showdown'
 import GreenPipette from '@/components/leaderboard/green-pipette'
 import DeptTurnout from '@/components/leaderboard/dept-turnout'
@@ -75,12 +74,16 @@ export default async function LeaderboardPage() {
         {player && <PlayerCard data={player} />}
 
         {config.show_thermometer && (
-          <Thermometer
-            count={thermometer.count}
-            goal={config.thermometer_goal}
-            marker2025={config.thermometer_marker_2025}
-            marker2026={config.thermometer_marker_2026}
-          />
+          <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+            <div className="flex items-baseline justify-between gap-3 flex-wrap">
+              <h2 className="text-base font-semibold text-gray-900">
+                📄 Abstracts submitted
+              </h2>
+              <span className="text-4xl font-bold text-[#1E4D2B] tabular-nums">
+                {thermometer.count}
+              </span>
+            </div>
+          </section>
         )}
 
         {config.show_guild_showdown && (

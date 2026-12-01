@@ -30,9 +30,6 @@ export default async function SchedulePage() {
           {event?.name ?? 'CVMBS Research Day'}
         </h1>
         <p className="text-gray-600 mt-1">{dateLabel}</p>
-        <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 mt-4">
-          Draft schedule — subject to change as sessions and speakers are confirmed.
-        </p>
       </div>
 
       <div className="space-y-3">

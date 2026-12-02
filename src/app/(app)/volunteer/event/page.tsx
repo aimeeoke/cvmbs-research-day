@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { HandHeart } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
+import { createServiceRoleClient } from '@/lib/supabase/service'
 import { getCurrentUser } from '@/lib/auth'
 import { EventSignUp, type EventRole, type Slot } from './event-signup'
 
@@ -55,13 +56,20 @@ export default async function EventVolunteerPage() {
   // Public page only queries display_name — NOT phone, NOT email, NOT
   // profile row. Keeps the privacy guarantee at the query level, not just
   // the render level.
+  //
+  // Sign-ups are fetched via the service-role client because the
+  // volunteer_signups RLS is self-only (owner + admin). The public page
+  // needs to show *everyone's* name regardless of who's viewing, so we
+  // bypass RLS here and strictly limit the selected columns to the
+  // non-sensitive four.
+  const adminClient = createServiceRoleClient()
   const [{ data: rolesRaw }, { data: signupsRaw }] = await Promise.all([
     supabase
       .from('volunteer_roles')
       .select('id, phase, time_label, description, min_count, sort_order')
       .eq('event_id', event.id)
       .order('sort_order'),
-    supabase
+    adminClient
       .from('volunteer_signups')
       .select('id, role_id, user_id, display_name, created_at')
       .order('created_at'),

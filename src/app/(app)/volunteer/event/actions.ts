@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { createServiceRoleClient } from '@/lib/supabase/service'
 
 /**
  * Sign the current user up for a volunteer role. Enforces the 2× min_count
@@ -29,16 +30,18 @@ export async function signUpForRole(
     return { ok: false as const, error: 'Phone number is required.' }
   }
 
-  // Load role + current sign-up count. We don't need a true transaction
-  // here — a concurrent insert would at worst push us one over the cap,
-  // which the admin can trim. Keep this simple.
+  // Load role + current sign-up count. The count must go through the
+  // admin client — volunteer_signups RLS is self-only, so the user
+  // session can only see their own rows and would never detect that
+  // a role is full.
+  const adminClient = createServiceRoleClient()
   const [{ data: role }, { count: current }] = await Promise.all([
     supabase
       .from('volunteer_roles')
       .select('id, min_count')
       .eq('id', roleId)
       .maybeSingle(),
-    supabase
+    adminClient
       .from('volunteer_signups')
       .select('id', { count: 'exact', head: true })
       .eq('role_id', roleId),

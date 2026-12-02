@@ -125,7 +125,14 @@ export default async function EventVolunteerPage() {
     saturday_afternoon: [],
     saturday_evening: [],
   }
-  for (const r of roles) groupedByPhase[r.phase].push(r)
+  for (const r of roles) {
+    // Defensive: skip rows whose phase isn't one of the four known values.
+    // Protects the page from crashing if volunteer_roles has stale data
+    // from an older migration draft.
+    if (groupedByPhase[r.phase]) {
+      groupedByPhase[r.phase].push(r)
+    }
+  }
 
   // Prefill from the profile. The sign-up input is editable so volunteers
   // can type a display variant (nickname, preferred form, etc.), but we

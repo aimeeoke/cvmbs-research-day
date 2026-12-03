@@ -59,7 +59,6 @@ function RoleCard({
   prefillName: string
 }) {
   const [name, setName] = useState(prefillName)
-  const [phone, setPhone] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
@@ -77,9 +76,8 @@ function RoleCard({
   const handleSignUp = () => {
     setError(null)
     startTransition(async () => {
-      const result = await signUpForRole(role.id, name, phone)
+      const result = await signUpForRole(role.id, name)
       if (!result.ok) setError(result.error)
-      else setPhone('')
     })
   }
 
@@ -177,35 +175,23 @@ function RoleCard({
           Full (including backups). Thank you!
         </div>
       ) : isAuthed ? (
-        <div className="space-y-1.5 pt-1">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input
-              type="text"
-              placeholder="Name (as you'd like it shown)"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={pending}
-              className="rounded-md border border-gray-300 px-2 py-1 text-sm"
-            />
-            <input
-              type="tel"
-              placeholder="Phone (private — committee only)"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              disabled={pending}
-              className="rounded-md border border-gray-300 px-2 py-1 text-sm"
-            />
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={handleSignUp}
-              disabled={pending || !name.trim() || !phone.trim()}
-              className="rounded-md bg-[#1E4D2B] text-white text-sm px-3 py-1 hover:bg-[#1E4D2B]/90 disabled:opacity-50"
-            >
-              {pending ? 'Signing up…' : 'Sign up'}
-            </button>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <input
+            type="text"
+            placeholder="Name (as you'd like it shown)"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            disabled={pending}
+            className="flex-1 min-w-[180px] rounded-md border border-gray-300 px-2 py-1 text-sm"
+          />
+          <button
+            type="button"
+            onClick={handleSignUp}
+            disabled={pending || !name.trim()}
+            className="rounded-md bg-[#1E4D2B] text-white text-sm px-3 py-1 hover:bg-[#1E4D2B]/90 disabled:opacity-50"
+          >
+            {pending ? 'Signing up…' : 'Sign up'}
+          </button>
         </div>
       ) : null}
 

@@ -154,7 +154,6 @@ export default async function EventVolunteerPage() {
         <p className="text-sm text-gray-600 mt-1">
           Sign up for a specific station. The first slots on each role are
           primary; the rest are backup in case someone needs to drop out.
-          Your phone number stays private — only the committee sees it.
         </p>
       </div>
 

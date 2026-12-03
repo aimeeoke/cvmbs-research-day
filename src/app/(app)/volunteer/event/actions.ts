@@ -9,12 +9,11 @@ import { createServiceRoleClient } from '@/lib/supabase/service'
  * Sign the current user up for a volunteer role. Enforces the 2× min_count
  * cap in the same transaction we insert, so a race between two browsers
  * can't push a role over capacity.
+ *
+ * Phone number is accepted but optional (Dec 3, 2026 — committee decided
+ * to drop the phone requirement during sign-up).
  */
-export async function signUpForRole(
-  roleId: string,
-  displayName: string,
-  phone: string
-) {
+export async function signUpForRole(roleId: string, displayName: string) {
   const supabase = await createClient()
   const {
     data: { user },
@@ -22,12 +21,8 @@ export async function signUpForRole(
   if (!user) redirect('/login?redirect=/volunteer/event')
 
   const cleanName = displayName.trim()
-  const cleanPhone = phone.trim()
   if (!cleanName) {
     return { ok: false as const, error: 'Name is required.' }
-  }
-  if (!cleanPhone) {
-    return { ok: false as const, error: 'Phone number is required.' }
   }
 
   // Load role + current sign-up count. The count must go through the
@@ -64,7 +59,7 @@ export async function signUpForRole(
       role_id: roleId,
       user_id: user.id,
       display_name: cleanName,
-      phone: cleanPhone,
+      phone: null,
     })
 
   if (error) {

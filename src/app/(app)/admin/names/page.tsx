@@ -1,6 +1,14 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
-import { NamesClient, type UnlinkedNameRow } from './names-client'
+import {
+  NamesClient,
+  type NameCluster,
+  type UnlinkedNameRow,
+} from './names-client'
+import { nameSimilarity, normalizeLastNameKey } from './similarity'
+
+const SIMILARITY_THRESHOLD = 0.88
+const MAX_HINTS_PER_ROW = 3
 
 export const metadata = { title: 'Names · Admin' }
 
@@ -99,8 +107,54 @@ export default async function AdminNamesPage() {
       roles: entry.roles,
       depts: Array.from(entry.depts).sort(),
       affiliations: Array.from(entry.affiliations).sort(),
+      // similarTo is backfilled below after we've computed cross-row scores.
+      similarTo: [],
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
+
+  // Attach up to MAX_HINTS_PER_ROW similar-looking names (across the full
+  // list, not just within a cluster — the whole point of fuzzy hints is
+  // catching pairs whose last-name keys differ, like "Smith" vs. "Smyth").
+  // n² but n ≈ 500 so this is fast.
+  for (const row of nameRows) {
+    const scored = nameRows
+      .filter((other) => other.name !== row.name)
+      .map((other) => ({
+        name: other.name,
+        similarity: nameSimilarity(row.name, other.name),
+      }))
+      .filter((s) => s.similarity >= SIMILARITY_THRESHOLD)
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, MAX_HINTS_PER_ROW)
+    row.similarTo = scored
+  }
+
+  // Cluster rows by normalized last-name key.
+  const clustersByKey = new Map<string, UnlinkedNameRow[]>()
+  for (const row of nameRows) {
+    const key = normalizeLastNameKey(row.name) || '(unparsed)'
+    const bucket = clustersByKey.get(key) ?? []
+    bucket.push(row)
+    clustersByKey.set(key, bucket)
+  }
+
+  const clusters: NameCluster[] = Array.from(clustersByKey.entries())
+    .map(([key, groupRows]) => ({
+      key,
+      label:
+        key === '(unparsed)'
+          ? '(unparsed)'
+          : key.charAt(0).toUpperCase() + key.slice(1),
+      rows: groupRows.sort((a, b) => a.name.localeCompare(b.name)),
+    }))
+    // Multi-name clusters first (visible duplicates), then singletons with
+    // cross-cluster similarity hints (hidden duplicates), then clean singletons.
+    .sort((a, b) => {
+      const aScore = clusterPriority(a)
+      const bScore = clusterPriority(b)
+      if (aScore !== bScore) return aScore - bScore
+      return a.label.localeCompare(b.label)
+    })
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-4">
@@ -116,13 +170,25 @@ export default async function AdminNamesPage() {
         </h1>
         <p className="text-sm text-gray-600 mt-1">
           Free-text author names not linked to a profile or faculty record.
-          Rename to fix misspellings — every row with the exact same current
-          spelling will update. Only unlinked rows are touched; linked
-          faculty and profile names are the source of truth.
+          Grouped by last name; multi-name groups surface duplicates first,
+          and similar-looking names are flagged across groups so typos like
+          &quot;Smith&quot; / &quot;Smyth&quot; still get caught. Renaming
+          updates every row with the exact same current spelling. Only
+          unlinked rows are touched.
         </p>
       </div>
 
-      <NamesClient rows={nameRows} />
+      <NamesClient clusters={clusters} />
     </div>
   )
+}
+
+// Priority buckets for ordering clusters:
+// 0 = multi-name (duplicates you can see at a glance)
+// 1 = singleton with fuzzy hints (duplicates hiding across groups)
+// 2 = clean singleton (probably fine; hidden behind a toggle in the UI)
+function clusterPriority(c: NameCluster): number {
+  if (c.rows.length > 1) return 0
+  if (c.rows.some((r) => r.similarTo.length > 0)) return 1
+  return 2
 }

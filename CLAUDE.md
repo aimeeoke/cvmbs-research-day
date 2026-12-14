@@ -8,9 +8,74 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Dec 14, 2026 (mentor access overhaul + byline UX)
+### ▶️ Resume HERE — Dec 14, 2026 PM (assignment release + author-wipe hotfix)
 
-Two independent features shipped this session, both on `main`:
+Single commit `3fcb240`, pushed to `main`, Vercel deployed. Two shipped
+together:
+
+1. **Release oral/poster assignments to presenters.** The committee ticks
+   boxes on `/admin/oral-review`; admin flips a single flag to broadcast
+   the decisions to the portal.
+   - Migration `2026-12-14_assignments_released.sql`: adds
+     `events.assignments_released_at` (nullable; NULL = not released) +
+     a second RLS SELECT policy on `oral_review_selections` so presenters
+     (and mentors/submitters, via `current_user_can_access_submission`)
+     read their own submission's row only after release. Admin/committee
+     policies from 2026-12-01 still apply (unioned).
+   - `/admin/oral-review` gets a release-status card above the candidates
+     table (`release-toggle.tsx`). Admin-only button — committee members
+     see state but can't flip. `setAssignmentsReleased()` in `actions.ts`
+     writes `assignments_released_at` on the active event.
+   - `/submit` shows a green "Your format assignment: Oral/Poster" banner
+     in the Preferences section and disables the preferred-format radios
+     once released. Admin view (`/admin/abstracts/[id]`) shows a gray info
+     banner but keeps radios editable for overrides.
+   - `/abstracts` shows a Format column (green Oral pill, blue Poster
+     pill) that appears only after release. Column header hides pre-
+     release so presenters don't see empty "—" placeholders.
+   - Assignment is **derived**, not denormalized: presence of a row in
+     `oral_review_selections` = Oral, absence = Poster. Committee tweaks
+     post-release are visible live (not frozen) — that was intentional,
+     the alternative was adding + syncing `submissions.assigned_format`.
+
+2. **Author-wipe hotfix** (same commit). While Aimee was testing the
+   release flow, a separate bug surfaced: mentors who opened an abstract
+   to review the content were saving back empty author state and wiping
+   the presenter + mentor rows wholesale. After a save, the mentor also
+   lost their own RLS access (no author row = no path 3/4/5 match) and
+   their abstracts disappeared from `/abstracts`. Root cause: the
+   Presenter and Faculty Mentor name inputs clear `profile_id` /
+   `faculty_id` on every keystroke — a single accidental backspace in a
+   picker input, followed by Save, was enough to drop a row (empty
+   `display_name` → `serializeAuthors` filters it out → wholesale
+   delete+reinsert runs with an empty list). Two layers of fix:
+   - **Server guard** in `submit/actions.ts`: `persistSubmission` only
+     rewrites `submission_authors` when the caller is the submitter or
+     has admin access. Mentor saves still update title/abstract/byline/
+     research classification/etc. — authors are left intact. **This is
+     the load-bearing fix.** Even if the UI regresses, the DB rows
+     survive.
+   - **UI lock** in `submit-form.tsx`: for non-submitter non-admin
+     viewers, the Presenter name/email inputs, all three Mentor slots,
+     and the Coauthors list are disabled with a gray hint telling the
+     mentor to ask the submitter or admin to fix author data.
+   Aimee manually backfilled every damaged abstract from an earlier
+   download before shipping the fix. See "Mentor access pattern" below
+   for the updated rules.
+
+Migration `2026-12-14_assignments_released.sql` already applied in
+Supabase (Aimee ran it before encountering the author-wipe bug).
+
+Next on resume: deferred items from `tasks/mentor-access-handoff-
+2026-12-14.md` still open (picker-mode email stamping, pre-event audit,
+admin mentor dashboard, external-mentor `allow_review_access` flag).
+
+---
+
+### Earlier on Dec 14, 2026 (morning) — mentor access overhaul + byline UX
+
+Shipped in commits `d6fa898` (byline UX) and `f2ce94c` (mentor access
+RLS), plus `0431fe8` (data cleanup + email corrections + handoff doc).
 
 1. **Byline UX rework + Mentor 3 slot** (commit `d6fa898`). Authors section
    on `/submit` split into Mentors / Coauthors / Byline. The byline is now
@@ -27,23 +92,18 @@ Two independent features shipped this session, both on `main`:
    the faculty roster by name match. See the handoff doc at
    `tasks/mentor-access-handoff-2026-12-14.md` for the full story +
    next-year design recommendations.
-
-Also ran (NOT yet committed — safe to batch with next commit):
-- `supabase/migrations/2026-12-14_mentor_access_data_cleanup.sql` — added
-  6 missing CVMBS faculty, backfilled sa.email on 8 null-email mentor rows.
-- `supabase/migrations/2026-12-14_mentor_email_corrections.sql` — fixed 5
-  faculty emails that were wrong in the roster (Rick→Richard, Kelly Hall→
-  KHall.Wilke, Marlis Rezende→Marlis.De_Rezende, Jason Bleedorn→J.Bleedorn,
-  Sean Boland→@rams.colostate.edu).
-- `.gitignore` adds `dev-server.log`.
+3. **Data cleanup + email corrections** (commit `0431fe8`). Migrations
+   `2026-12-14_mentor_access_data_cleanup.sql` (6 missing CVMBS faculty +
+   email backfill on 8 null-email mentor rows) and
+   `2026-12-14_mentor_email_corrections.sql` (fixed 5 faculty emails:
+   Rick→Richard, Kelly Hall→KHall.Wilke, Marlis Rezende→
+   Marlis.De_Rezende, Jason Bleedorn→J.Bleedorn, Sean Boland→
+   @rams.colostate.edu). Plus `.gitignore` adds `dev-server.log`.
 
 Mentor review-request email went out to ~100 mentors on 2026-12-14. The 7
 "External to CSU, not adding review access" rows were excluded from the
 mailing manually; the RLS doesn't yet enforce this — see item 5 in the
 handoff doc for the planned `allow_review_access` flag.
-
-Next on resume: commit the three uncommitted items above, then
-pick up whichever of the handoff doc's deferred items feels most ready.
 
 ---
 
@@ -561,7 +621,7 @@ read/write access via five paths, in order of coverage:
 Path 5 is how a Faculty-picker mentor gets access. Path 4 is the belt-and-
 suspenders for when either faculty_id OR the faculty-link is broken.
 
-**Three rules that make the pattern robust:**
+**Four rules that make the pattern robust:**
 
 - `handle_new_user` auto-stamps `faculty.profile_id` on signup when email
   matches — do NOT remove this UPDATE if you ever rewrite the trigger.
@@ -574,6 +634,17 @@ suspenders for when either faculty_id OR the faculty-link is broken.
 - The submit form MUST require an email on not-listed mentors. Email is
   the only path 4 affordance for non-faculty mentors (grad students,
   postdocs, external PIs).
+- **Only the submitter and admin/committee can rewrite `submission_authors`.**
+  Enforced in `persistSubmission` (submit/actions.ts) and mirrored in the
+  UI by disabling the Presenter/Mentors/Coauthors sections for non-
+  submitter non-admin viewers. Added Dec 14 PM after mentors reviewing
+  abstracts accidentally wiped presenter + mentor rows via empty-state
+  delete+reinsert — a single accidental keystroke in a picker name input
+  clears `faculty_id`/`profile_id` on every change, and `serializeAuthors`
+  silently drops rows with empty `display_name`. If you touch
+  `persistSubmission`, keep the submitter/admin gate on the author
+  replace; the UI lock alone isn't sufficient (any form bug that produces
+  empty state would wipe rows again).
 
 See `tasks/mentor-access-handoff-2026-12-14.md` for the full writeup plus
 the design items we want in from day 1 of the 2027 build (role-based access
@@ -674,6 +745,7 @@ Applied here for Green Labs certification PDFs.
 27. `supabase/migrations/2026-12-14_backfill_freetext_faculty_links.sql` — Dec 14, 2026 — `normalize_person_name()` helper + backfill of free-text mentor rows to faculty roster by name match
 28. `supabase/migrations/2026-12-14_mentor_access_data_cleanup.sql` — Dec 14, 2026 — added 6 missing CVMBS faculty + null-email mentor-row email backfill
 29. `supabase/migrations/2026-12-14_mentor_email_corrections.sql` — Dec 14, 2026 — corrected 5 faculty emails that were wrong in the roster (McCosh, Hall, Rezende, Bleedorn, Boland)
+30. `supabase/migrations/2026-12-14_assignments_released.sql` — Dec 14, 2026 — events.assignments_released_at flag + RLS SELECT policy so presenters can read their own oral_review_selections row after release
 
 ### Deploy
 - [x] **Sep 28, 2026 — Vercel cutover done.** `researchday.vercel.app`

@@ -598,15 +598,17 @@ export function SubmitForm(props: Props) {
       status === 'finalized' ||
       status === 'withdrawn'
 
-  // Author rows (Presenter + Mentors + Coauthors) are the submitter's
-  // responsibility. Mentors reviewing an abstract can edit everything else
-  // — title, abstract body, byline, research classification, etc. — but
-  // must NOT edit the author list. A single fat-fingered backspace in a
-  // name input would clear the identity link (profile_id / faculty_id) on
-  // keystroke and wipe the row from serializeAuthors. This matches the
-  // server-side guard in persistSubmission (only submitter/admin may rewrite
-  // submission_authors).
-  const authorsLocked =
+  // Mentors + presenters are allowed to edit their author list through
+  // the finalize deadline (Jan 4). The Dec 14 PM author-wipe bug was
+  // fixed at its root — the picker/presenter inputs no longer clear
+  // faculty_id / profile_id on every keystroke — and a server-side
+  // safety net skips the wholesale author replace if the incoming list
+  // is empty while the DB still has rows. Classification remains locked
+  // for non-submitter non-admin viewers (presenter-identity field the
+  // submitter owns); Department / Program / Affiliations stay open
+  // because many presenters still have those blank and mentors are
+  // helping fill them in.
+  const classificationLocked =
     !props.adminView && !props.isSubmitter
 
   const patch = (p: Partial<FormState>) => setState((s) => ({ ...s, ...p }))
@@ -747,13 +749,6 @@ export function SubmitForm(props: Props) {
         title="Presenter"
         hint="Who's actually presenting on the day. Drives assignments and program credit."
       >
-        {authorsLocked && (
-          <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700">
-            Presenter, Mentors, and Coauthors are set by the submitter. If any
-            of these are wrong, ask the submitter (or the Research Day admin)
-            to fix them.
-          </div>
-        )}
         <div className="grid sm:grid-cols-2 gap-4">
           <Field
             label="Full name (First Last)"
@@ -763,14 +758,19 @@ export function SubmitForm(props: Props) {
             <input
               type="text"
               value={state.presenter.name}
-              disabled={disabled || authorsLocked}
+              disabled={disabled}
               onChange={(e) =>
                 patch({
                   presenter: {
                     ...state.presenter,
                     name: e.target.value,
-                    profile_id: null,
-                    faculty_id: null,
+                    // Keep profile_id / faculty_id intact while typing.
+                    // Clearing them on every keystroke was the Dec 14 PM
+                    // wipe bug: a backspace in the name input cleared the
+                    // id, and an empty name+empty id row gets dropped by
+                    // serializeAuthors. The user can still unlink
+                    // explicitly by emptying the name entirely (handled
+                    // below in serializeAuthors) or admin-overriding.
                   },
                 })
               }
@@ -786,7 +786,7 @@ export function SubmitForm(props: Props) {
             <input
               type="email"
               value={state.presenter.email}
-              disabled={disabled || authorsLocked}
+              disabled={disabled}
               onChange={(e) =>
                 patch({ presenter: { ...state.presenter, email: e.target.value } })
               }
@@ -799,7 +799,7 @@ export function SubmitForm(props: Props) {
           <Field label="Classification">
             <select
               value={state.classification ?? ''}
-              disabled={disabled}
+              disabled={disabled || classificationLocked}
               onChange={(e) => patch({ classification: e.target.value || null })}
               className={inputClass}
             >
@@ -867,7 +867,7 @@ export function SubmitForm(props: Props) {
           }
           facultyOptions={props.facultyOptions}
           departments={props.departments}
-          disabled={disabled || authorsLocked}
+          disabled={disabled}
         />
         <CvmbsMentorSlot
           label="Faculty Mentor 2 (optional)"
@@ -877,7 +877,7 @@ export function SubmitForm(props: Props) {
           }
           facultyOptions={props.facultyOptions}
           departments={props.departments}
-          disabled={disabled || authorsLocked}
+          disabled={disabled}
         />
         <CvmbsMentorSlot
           label="Mentor 3 (optional)"
@@ -885,7 +885,7 @@ export function SubmitForm(props: Props) {
           onChange={(p) => patch({ mentor_3: { ...state.mentor_3, ...p } })}
           facultyOptions={props.facultyOptions}
           departments={props.departments}
-          disabled={disabled || authorsLocked}
+          disabled={disabled}
         />
       </Section>
 
@@ -948,7 +948,7 @@ export function SubmitForm(props: Props) {
           value={state.coauthors}
           onChange={(next) => patch({ coauthors: next })}
           departments={props.departments}
-          disabled={disabled || authorsLocked}
+          disabled={disabled}
         />
       </Section>
 

@@ -314,33 +314,14 @@ async function persistSubmission(
 
   if (updErr) throw new Error(updErr.message)
 
-  // Author rows are the submitter's responsibility (plus admin/committee for
-  // fix-ups). A mentor who logs in to review/polish the abstract text must
-  // not rewrite the author list — if their form state is incomplete for any
-  // reason, a delete+reinsert would wipe the presenter and mentor rows out
-  // from under the real owner. Skip the author replace entirely for anyone
-  // who isn't the submitter or admin/committee. Those users can still edit
-  // title/abstract/byline/etc. via the `update patch` above.
-  const { data: ownershipRow } = await supabase
-    .from('submissions')
-    .select('submitter_id')
-    .eq('id', submissionId)
-    .maybeSingle()
-  const isSubmitter = ownershipRow?.submitter_id === user.id
-  const canRewriteAuthors = isSubmitter || hasAdminAccess
-
-  if (!canRewriteAuthors) {
-    return
-  }
-
-  // Replace authors wholesale — simple and correct for this scale.
-  const { error: delErr } = await supabase
-    .from('submission_authors')
-    .delete()
-    .eq('submission_id', submissionId)
-
-  if (delErr) throw new Error(delErr.message)
-
+  // Author rows: mentors + presenters can edit the author list through
+  // the finalize deadline. Safety net against the Dec 14 PM wipe bug:
+  // if the incoming authors list serializes to empty but the DB has
+  // rows, treat it as "no author change" and skip the wipe. A legitimate
+  // save never comes through as all-empty (presenter + at least one
+  // mentor are required to submit). Covers accidental form-state
+  // clears, stale clients posting, and the "keystroke clears identity
+  // then empty save" pattern.
   const validAuthors = input.authors
     .filter((a) => a.profile_id || a.faculty_id || (a.display_name && a.display_name.trim()))
     .map((a, i) => ({
@@ -356,6 +337,25 @@ async function persistSubmission(
       is_mentor: !!a.is_mentor,
       mentor_slot: a.is_mentor ? a.mentor_slot ?? null : null,
     }))
+
+  if (validAuthors.length === 0) {
+    const { count } = await supabase
+      .from('submission_authors')
+      .select('id', { count: 'exact', head: true })
+      .eq('submission_id', submissionId)
+    if ((count ?? 0) > 0) {
+      // Silent skip — the submission's title/abstract/etc. are already
+      // persisted; we just don't blow away the author rows.
+      return
+    }
+  }
+
+  const { error: delErr } = await supabase
+    .from('submission_authors')
+    .delete()
+    .eq('submission_id', submissionId)
+
+  if (delErr) throw new Error(delErr.message)
 
   if (validAuthors.length > 0) {
     const { error: insErr } = await supabase

@@ -215,7 +215,21 @@ function FacultyPicker({
         value={value.name}
         disabled={disabled}
         onChange={(e) => {
-          onChange({ faculty_id: null, name: e.target.value })
+          const next = e.target.value
+          // Preserve faculty_id while the user types. Clearing it on
+          // every keystroke was the Dec 14 PM wipe bug — one backspace
+          // dropped the identity, then an empty name + null faculty_id
+          // row gets filtered out by serializeAuthors. Explicit unlink
+          // paths still work: emptying the field drops the id below,
+          // picking a different suggestion replaces it, and toggling to
+          // "Not listed" clears it (see CvmbsMentorSlot above). If the
+          // user types a name that no longer matches the linked
+          // roster entry, submit-time validation forces a re-pick.
+          const cleared = next.trim() === ''
+          onChange({
+            faculty_id: cleared ? null : value.faculty_id,
+            name: next,
+          })
           setShowSuggest(true)
         }}
         onFocus={() => setShowSuggest(true)}

@@ -8,7 +8,46 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Dec 1, 2026 (volunteer tooling shipped)
+### ▶️ Resume HERE — Dec 14, 2026 (mentor access overhaul + byline UX)
+
+Two independent features shipped this session, both on `main`:
+
+1. **Byline UX rework + Mentor 3 slot** (commit `d6fa898`). Authors section
+   on `/submit` split into Mentors / Coauthors / Byline. The byline is now
+   a submitter-editable textarea persisted to `submissions.byline` — a live
+   suggestion is still computed from Presenter + Coauthors + Mentors, but
+   once the submitter edits, their version sticks. "Other Mentor" replaced
+   with "Mentor 3" (same picker/not-listed shape as Mentors 1 & 2). Mentor
+   validation tightened: picker-mode mentors must actually click a roster
+   suggestion; not-listed mentors must supply an email. Migration
+   `2026-12-07_submissions_byline.sql` ran previously in Supabase.
+2. **Mentor access RLS fix** (commit `f2ce94c`). `handle_new_user` trigger
+   now auto-populates `faculty.profile_id` when a new signup's email
+   matches an unclaimed faculty row. Free-text mentor rows backfilled to
+   the faculty roster by name match. See the handoff doc at
+   `tasks/mentor-access-handoff-2026-12-14.md` for the full story +
+   next-year design recommendations.
+
+Also ran (NOT yet committed — safe to batch with next commit):
+- `supabase/migrations/2026-12-14_mentor_access_data_cleanup.sql` — added
+  6 missing CVMBS faculty, backfilled sa.email on 8 null-email mentor rows.
+- `supabase/migrations/2026-12-14_mentor_email_corrections.sql` — fixed 5
+  faculty emails that were wrong in the roster (Rick→Richard, Kelly Hall→
+  KHall.Wilke, Marlis Rezende→Marlis.De_Rezende, Jason Bleedorn→J.Bleedorn,
+  Sean Boland→@rams.colostate.edu).
+- `.gitignore` adds `dev-server.log`.
+
+Mentor review-request email went out to ~100 mentors on 2026-12-14. The 7
+"External to CSU, not adding review access" rows were excluded from the
+mailing manually; the RLS doesn't yet enforce this — see item 5 in the
+handoff doc for the planned `allow_review_access` flag.
+
+Next on resume: commit the three uncommitted items above, then
+pick up whichever of the handoff doc's deferred items feels most ready.
+
+---
+
+### Previous resume — Dec 1, 2026 (volunteer tooling shipped)
 
 Volunteer tab now has two options: Judge (existing /judge form) and
 Event helpers (new /volunteer/event). Admin side lives at
@@ -507,6 +546,39 @@ leaderboard spec:
       admin-bypass extends to committee for editing finalized rows.
       `role-request-form.tsx` picker now includes "Committee member".
 
+### Mentor access pattern (Dec 14, 2026)
+
+The RLS helper `current_user_can_access_submission()` grants mentor
+read/write access via five paths, in order of coverage:
+
+1. **Admin role** — always.
+2. **Submitter** — `submissions.submitter_id = auth.uid()`.
+3. **profile_id on author row** — `submission_authors.profile_id = auth.uid()`.
+4. **Email match on author row** — `LOWER(sa.email) = LOWER(profiles.email)`.
+5. **Faculty link** — `submission_authors.faculty_id` joined to
+   `faculty.profile_id = auth.uid()`.
+
+Path 5 is how a Faculty-picker mentor gets access. Path 4 is the belt-and-
+suspenders for when either faculty_id OR the faculty-link is broken.
+
+**Three rules that make the pattern robust:**
+
+- `handle_new_user` auto-stamps `faculty.profile_id` on signup when email
+  matches — do NOT remove this UPDATE if you ever rewrite the trigger.
+  Without it, every CVMBS-faculty mentor is locked out of their mentees'
+  abstracts (the bug we fixed Dec 14).
+- The submit form MUST block picker-mode mentors who typed without clicking
+  a suggestion. Those produce free-text `display_name` rows with NULL
+  `faculty_id` that only resolve via name-match backfill, which is
+  imperfect.
+- The submit form MUST require an email on not-listed mentors. Email is
+  the only path 4 affordance for non-faculty mentors (grad students,
+  postdocs, external PIs).
+
+See `tasks/mentor-access-handoff-2026-12-14.md` for the full writeup plus
+the design items we want in from day 1 of the 2027 build (role-based access
+gate, picker-mentor email stamping, pre-event audit, admin mentor dashboard).
+
 ### Rich text pattern (Sep 29, 2026)
 Reusable across projects — the pattern is: (a) TipTap-backed editor with a
 tiny whitelist of marks, (b) `sanitize-html` sanitizer running on both save
@@ -597,6 +669,11 @@ Applied here for Green Labs certification PDFs.
 22. `supabase/migrations/2026-12-01_volunteer_roles.sql` — Dec 1, 2026 — volunteer_roles table seeded with 17 event-helper stations for 2027
 23. `supabase/migrations/2026-12-01_volunteer_signups.sql` — Dec 1, 2026 — volunteer_signups table (phone collected, admin-only visibility)
 24. `supabase/migrations/2026-12-01_judge_status.sql` — Dec 1, 2026 — judge_registrations.status column (pending/approved/backup/declined) + audit cols
+25. `supabase/migrations/2026-12-07_submissions_byline.sql` — Dec 7, 2026 — submissions.byline column (submitter-editable printed-program byline)
+26. `supabase/migrations/2026-12-14_auto_link_faculty_on_signup.sql` — Dec 14, 2026 — handle_new_user trigger also claims matching faculty row + backfills existing pairs
+27. `supabase/migrations/2026-12-14_backfill_freetext_faculty_links.sql` — Dec 14, 2026 — `normalize_person_name()` helper + backfill of free-text mentor rows to faculty roster by name match
+28. `supabase/migrations/2026-12-14_mentor_access_data_cleanup.sql` — Dec 14, 2026 — added 6 missing CVMBS faculty + null-email mentor-row email backfill
+29. `supabase/migrations/2026-12-14_mentor_email_corrections.sql` — Dec 14, 2026 — corrected 5 faculty emails that were wrong in the roster (McCosh, Hall, Rezende, Bleedorn, Boland)
 
 ### Deploy
 - [x] **Sep 28, 2026 — Vercel cutover done.** `researchday.vercel.app`

@@ -611,6 +611,14 @@ export function SubmitForm(props: Props) {
   const classificationLocked =
     !props.adminView && !props.isSubmitter
 
+  // Preferred-format radios: locked for mentors (submitter owns the
+  // presenter's expressed preference) and locked for everyone post-
+  // release (committee decision supersedes preference). Admin always
+  // editable.
+  const preferredLocked =
+    !props.adminView &&
+    (!props.isSubmitter || !!props.assignmentsReleased)
+
   const patch = (p: Partial<FormState>) => setState((s) => ({ ...s, ...p }))
 
   const toSubmissionInput = (s: FormState): SubmissionInput => ({
@@ -1045,30 +1053,11 @@ export function SubmitForm(props: Props) {
       </Section>
 
       <Section title="Preferences">
-        {props.assignmentsReleased && props.assignedPresentationType ? (
-          props.adminView ? (
-            <div className="rounded-md border border-gray-300 bg-gray-50 px-3 py-2 text-sm text-gray-800">
-              <strong>Released to presenters:</strong>{' '}
-              {props.assignedPresentationType}. Presenters no longer see the
-              preferred-format radios — you can still edit as admin.
-            </div>
-          ) : (
-            <div className="rounded-md border border-green-300 bg-green-50 px-3 py-3 text-sm text-green-900">
-              <div className="font-semibold text-base text-green-900">
-                Your format assignment:{' '}
-                <span className="inline-block px-2 py-0.5 rounded bg-green-700 text-white text-sm ml-1">
-                  {props.assignedPresentationType}
-                </span>
-              </div>
-              <p className="mt-1 text-green-800">
-                The planning committee has finalized oral and poster
-                assignments. Your preferred-format selection is now locked
-                {props.assignedPresentationType === 'Oral'
-                  ? ' — congratulations on being selected for an oral slot!'
-                  : '. Session time and poster details will follow by email.'}
-              </p>
-            </div>
-          )
+        {preferredLocked ? (
+          <p className="text-xs text-gray-500 italic">
+            Preferred format is locked. Your committee-assigned format
+            appears in <strong>Presentation details</strong> below.
+          </p>
         ) : (
           <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             <strong>There are only 32 oral presentation slots.</strong> Individuals who
@@ -1078,21 +1067,17 @@ export function SubmitForm(props: Props) {
         )}
         <Field label="Preferred presentation type">
           <div className="flex flex-wrap gap-2">
-            {PRESENTATION_PREFS.map((p) => {
-              const preferredLocked =
-                !!props.assignmentsReleased && !props.adminView
-              return (
-                <RadioButton
-                  key={p}
-                  name="preferred_presentation_type"
-                  value={p}
-                  checked={state.preferred_presentation_type === p}
-                  disabled={disabled || preferredLocked}
-                  onChange={() => patch({ preferred_presentation_type: p })}
-                  label={p}
-                />
-              )
-            })}
+            {PRESENTATION_PREFS.map((p) => (
+              <RadioButton
+                key={p}
+                name="preferred_presentation_type"
+                value={p}
+                checked={state.preferred_presentation_type === p}
+                disabled={disabled || preferredLocked}
+                onChange={() => patch({ preferred_presentation_type: p })}
+                label={p}
+              />
+            ))}
           </div>
         </Field>
         <Field label="Session preference">
@@ -1159,6 +1144,11 @@ export function SubmitForm(props: Props) {
           </Field>
         )}
       </Section>
+
+      <PresentationDetailsSection
+        assignmentsReleased={!!props.assignmentsReleased}
+        assignedPresentationType={props.assignedPresentationType ?? null}
+      />
 
       {!disabled && (
         <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-end pt-2 border-t border-gray-200">
@@ -1311,6 +1301,101 @@ function statusTone(s: SubmissionStatus): string {
 
 const inputClass =
   'w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-[#1E4D2B] focus:border-[#1E4D2B] disabled:bg-gray-50 disabled:text-gray-600'
+
+/**
+ * Read-only "Presentation details" block below Preferences. Shows the
+ * committee's final oral/poster assignment (once released) plus three
+ * placeholder rows for Session / Date & time / Presentation # that will
+ * be populated later from an admin-only tool we haven't built yet.
+ * Visible to presenters, mentors, and admin alike — all see it view-only
+ * for now. The assigned format is derived in /submit/page.tsx from
+ * oral_review_selections + events.assignments_released_at.
+ */
+function PresentationDetailsSection({
+  assignmentsReleased,
+  assignedPresentationType,
+}: {
+  assignmentsReleased: boolean
+  assignedPresentationType: 'Oral' | 'Poster' | null
+}) {
+  const released = assignmentsReleased && !!assignedPresentationType
+  const placeholder = (
+    <span className="text-sm italic text-gray-500">To be announced</span>
+  )
+  const pending = (
+    <span className="text-sm italic text-gray-500">
+      Pending committee review
+    </span>
+  )
+
+  return (
+    <Section
+      title="Presentation details"
+      hint="Set by the planning committee after review. Visible here to presenters and mentors as read-only."
+    >
+      {released && assignedPresentationType === 'Oral' && (
+        <div className="rounded-md border border-green-300 bg-green-50 px-3 py-2 text-sm text-green-900">
+          Congratulations on being selected for an oral presentation!
+          Session, date &amp; time, and your presentation number will
+          appear below once the schedule is finalized.
+        </div>
+      )}
+      {released && assignedPresentationType === 'Poster' && (
+        <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+          You&apos;ve been assigned a poster presentation. Session, date
+          &amp; time, and your poster number will appear below once the
+          schedule is finalized.
+        </div>
+      )}
+      <dl className="divide-y divide-gray-100 border border-gray-200 rounded-md bg-white">
+        <PresentationDetailRow
+          label="Assigned format"
+          value={
+            released ? (
+              <FormatPill format={assignedPresentationType!} />
+            ) : (
+              pending
+            )
+          }
+        />
+        <PresentationDetailRow label="Session" value={placeholder} />
+        <PresentationDetailRow label="Date & time" value={placeholder} />
+        <PresentationDetailRow label="Presentation #" value={placeholder} />
+      </dl>
+    </Section>
+  )
+}
+
+function PresentationDetailRow({
+  label,
+  value,
+}: {
+  label: string
+  value: React.ReactNode
+}) {
+  return (
+    <div className="grid grid-cols-[10rem_1fr] gap-3 px-3 py-2">
+      <dt className="text-xs font-semibold text-gray-600 uppercase tracking-wide self-center">
+        {label}
+      </dt>
+      <dd className="text-sm text-gray-900 self-center">{value}</dd>
+    </div>
+  )
+}
+
+function FormatPill({ format }: { format: 'Oral' | 'Poster' }) {
+  const tone =
+    format === 'Oral'
+      ? 'bg-[#1E4D2B] text-white'
+      : 'bg-blue-100 text-blue-900'
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded text-sm font-semibold ${tone}`}
+    >
+      {format}
+    </span>
+  )
+}
 
 function Section({
   title,

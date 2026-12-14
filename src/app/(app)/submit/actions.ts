@@ -54,6 +54,9 @@ export type SubmissionInput = {
   // Added 2026-10-12 for the Research Day 2027 Leaderboard (First-Timer /
   // Veteran badges). Legacy drafts have NULL.
   presenter_previous_rd_count: number | null
+  // Free-text byline. The submitter owns the printed-directory order. Null
+  // on legacy rows; UI falls back to computing a suggestion from authors.
+  byline: string | null
   authors: AuthorInput[]
 }
 
@@ -270,6 +273,7 @@ async function persistSubmission(
   // Rich text fields are sanitized on write too, not just on render. Belt-and-
   // suspenders — the editor already enforces the schema, but a caller could
   // POST arbitrary HTML into the server action.
+  const bylineTrimmed = input.byline?.trim() ?? ''
   const patch: Record<string, unknown> = {
     title: sanitizeRichTextHtml(input.title),
     abstract: sanitizeRichTextHtml(input.abstract),
@@ -280,6 +284,7 @@ async function persistSubmission(
     research_stage: input.research_stage,
     funding: input.funding,
     affiliations: input.affiliations,
+    byline: bylineTrimmed === '' ? null : bylineTrimmed,
     preferred_presentation_type: input.preferred_presentation_type,
     session_preference: input.session_preference,
     // The form only asks for the count; the boolean is derived here so the

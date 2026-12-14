@@ -18,11 +18,9 @@ import {
   AffiliationsPicker,
   CoauthorList,
   CvmbsMentorSlot,
-  ExternalMentorSlot,
   type CoauthorState,
   type FacultyOption,
   type MentorCvmbsState,
-  type MentorExternalState,
 } from './submit-authors'
 import {
   saveDraft,
@@ -98,8 +96,14 @@ type FormState = {
   presenter: PresenterFields
   mentor_cvmbs_1: MentorCvmbsState
   mentor_cvmbs_2: MentorCvmbsState
-  mentor_external: MentorExternalState
+  // Mentor 3 — same shape as Mentors 1 & 2 (CVMBS picker ↔ free-text).
+  // Serializes with mentor_slot='external' to reuse the existing DB CHECK
+  // constraint. Semantically it's just "Mentor 3," not restricted to externals.
+  mentor_3: MentorCvmbsState
   coauthors: CoauthorState[]
+  // Printed-byline override. Persisted to submissions.byline. Empty string
+  // means "no override" — UI falls back to the computed suggestion.
+  byline: string
 }
 
 const CLASSIFICATION_OPTIONS = [
@@ -136,6 +140,37 @@ const RESEARCH_STAGES = ['Early', 'Advanced'] as const
 // load-side parse only — new writes go into `submission_authors.affiliation`
 // via the 2026-09-29 migration.
 const LEGACY_OTHER_MENTOR_SEP = ' · '
+
+/** Build the default byline suggestion from the current form state. Order
+ *  mirrors the printed-program convention: presenter → coauthors → Mentor 3
+ *  → Faculty Mentor 2 → Faculty Mentor 1. Faculty-mentor rows pull the
+ *  canonical name from the roster if linked.
+ */
+function computeSuggestedByline(
+  state: FormState,
+  facultyOptions: FacultyOption[]
+): string {
+  const parts: string[] = []
+  const resolve = (m: MentorCvmbsState): string => {
+    if (m.mode === 'picker' && m.faculty_id) {
+      const hit = facultyOptions.find((f) => f.id === m.faculty_id)
+      if (hit) return hit.full_name
+    }
+    return m.name.trim()
+  }
+  if (state.presenter.name.trim()) parts.push(state.presenter.name.trim())
+  for (const c of state.coauthors) {
+    const n = c.name.trim()
+    if (n) parts.push(n)
+  }
+  const m3 = resolve(state.mentor_3)
+  if (m3) parts.push(m3)
+  const m2 = resolve(state.mentor_cvmbs_2)
+  if (m2) parts.push(m2)
+  const m1 = resolve(state.mentor_cvmbs_1)
+  if (m1) parts.push(m1)
+  return parts.filter(Boolean).join(', ')
+}
 
 const RESEARCH_STAGE_HINT =
   'Early = undergrad, post-bacc, or graduate student / resident with ≤ 2 years in the research program. ' +
@@ -214,7 +249,7 @@ function deserialize(initial: SubmissionInput): FormState {
       affiliation: cvmbs2Row?.affiliation ?? '',
       email: cvmbs2Row?.email ?? '',
     },
-    mentor_external: loadExternalMentor(externalRow ?? null),
+    mentor_3: loadMentor3(externalRow ?? null),
     coauthors: coauthorRows.map((c, i) => ({
       key: `co-load-${i}`,
       name: c.display_name ?? '',
@@ -222,6 +257,7 @@ function deserialize(initial: SubmissionInput): FormState {
       affiliation: c.affiliation ?? '',
       email: c.email ?? '',
     })),
+    byline: initial.byline ?? '',
   }
 }
 
@@ -315,26 +351,15 @@ function serializeAuthors(state: FormState): AuthorInput[] {
     }
   }
 
-  // Mentor byline order: Other Mentor → Faculty Mentor 2 → Faculty Mentor 1
-  // (Faculty Mentor 1 ends up in the last byline position).
-  if (state.mentor_external.name.trim()) {
-    push({
-      profile_id: null,
-      faculty_id: null,
-      display_name: state.mentor_external.name.trim(),
-      email: state.mentor_external.email.trim().toLowerCase() || null,
-      department_id: state.mentor_external.department_id,
-      affiliation: state.mentor_external.affiliation.trim() || null,
-      is_presenter: false,
-      is_mentor: true,
-      mentor_slot: 'external',
-    })
-  }
-  const cvmbsMentors: Array<{ state: MentorCvmbsState; slot: MentorSlot }> = [
+  // Mentor byline order: Mentor 3 → Faculty Mentor 2 → Faculty Mentor 1
+  // (Faculty Mentor 1 ends up in the last byline position). All three slots
+  // now share the same picker/not-listed shape.
+  const mentorSlots: Array<{ state: MentorCvmbsState; slot: MentorSlot }> = [
+    { state: state.mentor_3, slot: 'external' },
     { state: state.mentor_cvmbs_2, slot: 'cvmbs_2' },
     { state: state.mentor_cvmbs_1, slot: 'cvmbs_1' },
   ]
-  for (const { state: m, slot } of cvmbsMentors) {
+  for (const { state: m, slot } of mentorSlots) {
     const hasName = m.name.trim().length > 0
     const hasFaculty = m.mode === 'picker' && !!m.faculty_id
     if (hasName || hasFaculty) {
@@ -365,40 +390,64 @@ function serializeAuthors(state: FormState): AuthorInput[] {
   return authors
 }
 
-// Load External Mentor from a saved row. Prefer the new `affiliation` /
-// `department_id` columns; fall back to parsing the legacy " · " suffix out
-// of display_name for any pre-migration drafts.
-function loadExternalMentor(row: AuthorInput | null): MentorExternalState {
-  if (!row) return { name: '', department_id: null, affiliation: '', email: '' }
+// Load Mentor 3 from a saved row. Shares shape with Mentors 1 & 2 now; legacy
+// rows that used 'external' slot and had no faculty_id come in as not_listed.
+// Older rows stuffed affiliation into display_name with " · " — still parsed.
+function loadMentor3(row: AuthorInput | null): MentorCvmbsState {
+  if (!row) {
+    return {
+      mode: 'picker',
+      faculty_id: null,
+      name: '',
+      department_id: null,
+      affiliation: '',
+      email: '',
+    }
+  }
   const raw = row.display_name ?? ''
   const email = row.email ?? ''
+  const hasFacultyLink = !!row.faculty_id
   const hasNewShape = !!row.affiliation || !!row.department_id
+  if (hasFacultyLink) {
+    return {
+      mode: 'picker',
+      faculty_id: row.faculty_id,
+      name: raw,
+      department_id: null,
+      affiliation: '',
+      email: '',
+    }
+  }
   if (hasNewShape) {
     return {
+      mode: 'not_listed',
+      faculty_id: null,
       name: raw,
       department_id: row.department_id ?? null,
       affiliation: row.affiliation ?? '',
       email,
     }
   }
+  // Pre-migration row with legacy " · " affiliation suffix in display_name.
   const idx = raw.indexOf(LEGACY_OTHER_MENTOR_SEP)
-  if (idx === -1) return { name: raw, department_id: null, affiliation: '', email }
+  if (idx === -1) {
+    return {
+      mode: 'not_listed',
+      faculty_id: null,
+      name: raw,
+      department_id: null,
+      affiliation: '',
+      email,
+    }
+  }
   return {
+    mode: 'not_listed',
+    faculty_id: null,
     name: raw.slice(0, idx),
     department_id: null,
     affiliation: raw.slice(idx + LEGACY_OTHER_MENTOR_SEP.length),
     email,
   }
-}
-
-function computeBylineNames(state: FormState): string[] {
-  return [
-    state.presenter.name.trim(),
-    ...state.coauthors.map((c) => c.name.trim()),
-    state.mentor_external.name.trim(),
-    state.mentor_cvmbs_2.name.trim(),
-    state.mentor_cvmbs_1.name.trim(),
-  ].filter(Boolean)
 }
 
 /**
@@ -445,11 +494,12 @@ function computeAuthorRows(
     })
   })
 
-  const cvmbsMentors: [MentorCvmbsState, string][] = [
+  const mentorSlots: [MentorCvmbsState, string][] = [
     [state.mentor_cvmbs_1, 'mentor-cvmbs-1'],
     [state.mentor_cvmbs_2, 'mentor-cvmbs-2'],
+    [state.mentor_3, 'mentor-3'],
   ]
-  for (const [m, key] of cvmbsMentors) {
+  for (const [m, key] of mentorSlots) {
     if (!m.name.trim() && !(m.mode === 'picker' && m.faculty_id)) continue
     const linkedFaculty =
       m.mode === 'picker' && m.faculty_id
@@ -471,18 +521,6 @@ function computeAuthorRows(
     })
   }
 
-  if (state.mentor_external.name.trim()) {
-    const { first, last } = splitName(state.mentor_external.name)
-    rows.push({
-      key: 'mentor-external',
-      name: state.mentor_external.name.trim(),
-      email: state.mentor_external.email.trim(),
-      roleLabel: 'Mentor',
-      firstName: first,
-      lastName: last,
-    })
-  }
-
   return rows
 }
 
@@ -495,13 +533,38 @@ function validate(state: FormState): string | null {
     return 'Presenter name is required.'
   if (!state.presenter.email.trim())
     return 'Presenter email is required.'
-  const mentorNames = [
-    state.mentor_cvmbs_1.name.trim(),
-    state.mentor_cvmbs_2.name.trim(),
-    state.mentor_external.name.trim(),
-  ].filter(Boolean)
-  if (mentorNames.length === 0)
-    return 'Add at least one mentor (Faculty Mentor 1, Faculty Mentor 2, or Other Mentor).'
+  const mentorSlots: MentorCvmbsState[] = [
+    state.mentor_cvmbs_1,
+    state.mentor_cvmbs_2,
+    state.mentor_3,
+  ]
+  const namedMentors = mentorSlots.filter(
+    (m) => m.name.trim().length > 0 || (m.mode === 'picker' && !!m.faculty_id)
+  )
+  if (namedMentors.length === 0)
+    return 'Add at least one mentor (Faculty Mentor 1, Faculty Mentor 2, or Mentor 3).'
+
+  // Free-text mentors need an email so we can reach them for abstract review.
+  for (const [idx, slot] of [
+    ['Faculty Mentor 1', state.mentor_cvmbs_1] as const,
+    ['Faculty Mentor 2', state.mentor_cvmbs_2] as const,
+    ['Mentor 3', state.mentor_3] as const,
+  ].entries()) {
+    const [label, m] = slot
+    const hasName = m.name.trim().length > 0
+    const hasPickerLink = m.mode === 'picker' && !!m.faculty_id
+    if (!hasName && !hasPickerLink) continue
+    // Typed a name in picker mode but didn't actually pick from the roster.
+    if (m.mode === 'picker' && hasName && !m.faculty_id) {
+      return `"${m.name.trim()}" is in the ${label} slot but wasn't picked from the CVMBS roster. Click a suggestion in the dropdown, or switch to "Not listed — type name" and enter an email.`
+    }
+    if (m.mode === 'not_listed' && !m.email.trim()) {
+      return `${label} is set to "Not listed" — add an email so this mentor can be reached to review the abstract.`
+    }
+    // Keep TS happy — idx is unused but destructuring forces the array shape.
+    void idx
+  }
+
   if (!state.research_type)
     return 'Pick a research type (Foundational / Translational / Veterinary Clinical / Social Sciences-Pedagogy).'
   if (!state.research_stage)
@@ -510,13 +573,6 @@ function validate(state: FormState): string | null {
     return 'Pick a preferred presentation type (Oral only / Prefer oral / Poster only / No preference).'
   if (state.presenter_previous_rd_count === null)
     return 'Pick how many previous CVMBS Research Days the presenter has attended (bottom of Preferences).'
-
-  const bylineLower = computeBylineNames(state).map((n) => n.toLowerCase())
-  for (const mn of mentorNames) {
-    if (!bylineLower.includes(mn.toLowerCase())) {
-      return `Mentor "${mn}" isn't in the Authors byline. Add them to the Authors list or clear the Mentors slot.`
-    }
-  }
   return null
 }
 
@@ -552,6 +608,7 @@ export function SubmitForm(props: Props) {
     previously_presented: s.previously_presented,
     previous_format: s.previous_format,
     presenter_previous_rd_count: s.presenter_previous_rd_count,
+    byline: s.byline.trim() === '' ? null : s.byline.trim(),
     authors: serializeAuthors(s),
   })
 
@@ -624,9 +681,7 @@ export function SubmitForm(props: Props) {
     run(finalizeSubmission, 'finalized', 'Submission finalized and locked.', null)
   }
 
-  const bylineNames = computeBylineNames(state)
-  const bylinePreview = bylineNames.join(', ')
-
+  const bylineSuggestion = computeSuggestedByline(state, props.facultyOptions)
   const authorRows = computeAuthorRows(state, props.facultyOptions)
 
   return (
@@ -776,7 +831,7 @@ export function SubmitForm(props: Props) {
 
       <Section
         title="Mentors"
-        hint="At least one faculty mentor is required. You can also add a second faculty mentor and one other mentor. Do not include degrees or affiliations in the name field."
+        hint="List up to three mentors. These names unlock the ability for each mentor to log in and review the abstract. Pick from the CVMBS roster when you can — that auto-captures their email for the review invitation. Otherwise toggle to &ldquo;Not listed&rdquo; and type the mentor&apos;s name, email, and affiliation."
       >
         <CvmbsMentorSlot
           label="Faculty Mentor 1"
@@ -799,11 +854,11 @@ export function SubmitForm(props: Props) {
           departments={props.departments}
           disabled={disabled}
         />
-        <ExternalMentorSlot
-          value={state.mentor_external}
-          onChange={(p) =>
-            patch({ mentor_external: { ...state.mentor_external, ...p } })
-          }
+        <CvmbsMentorSlot
+          label="Mentor 3 (optional)"
+          value={state.mentor_3}
+          onChange={(p) => patch({ mentor_3: { ...state.mentor_3, ...p } })}
+          facultyOptions={props.facultyOptions}
           departments={props.departments}
           disabled={disabled}
         />
@@ -861,37 +916,62 @@ export function SubmitForm(props: Props) {
       </Section>
 
       <Section
-        title="Authors"
-        hint="Full byline in program order: presenter first, additional coauthors next, then any other mentor, then the faculty mentor(s) — with Faculty Mentor 1 in the last position."
+        title="Coauthors"
+        hint="Anyone besides the presenter and mentors — collaborators, lab members, external coauthors. Email is optional but enables Green Labs Ambassador cert credit for that coauthor."
+      >
+        <CoauthorList
+          value={state.coauthors}
+          onChange={(next) => patch({ coauthors: next })}
+          departments={props.departments}
+          disabled={disabled}
+        />
+      </Section>
+
+      <Section
+        title="Byline"
+        hint="This is the exact author line that will appear in the printed program / abstract directory. We&apos;ve pre-filled a suggestion based on your Presenter, Coauthors, and Mentors — you can edit it freely (reorder, drop names, add external collaborators, etc.). The Mentors section above still controls who can log in to review the abstract."
       >
         <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2">
           <div className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">
-            Byline preview
+            Current suggestion (from Presenter + Coauthors + Mentors)
           </div>
           <div className="text-sm text-gray-800">
-            {bylinePreview || (
+            {bylineSuggestion || (
               <span className="italic text-gray-500">
-                Fill Presenter and Mentors above to build the byline.
+                Fill Presenter and Mentors above and the suggestion will appear here.
               </span>
             )}
           </div>
         </div>
-        <div>
-          <div className="text-sm font-medium text-gray-700 mb-2">
-            Additional coauthors
-          </div>
-          <CoauthorList
-            value={state.coauthors}
-            onChange={(next) => patch({ coauthors: next })}
-            departments={props.departments}
+        <Field label="Byline (as it will print)">
+          <textarea
+            value={state.byline}
             disabled={disabled}
+            onChange={(e) => patch({ byline: e.target.value })}
+            placeholder={
+              bylineSuggestion
+                ? 'Byline will auto-fill from the suggestion if left blank.'
+                : 'Jane A. Doe, Ana Clara Bobadilla, Jozsef Vigh'
+            }
+            rows={2}
+            className={`${inputClass} font-serif`}
           />
-          <p className="mt-2 text-xs text-gray-500">
-            Anyone besides the presenter and mentors — collaborators, lab members,
-            external coauthors. Order matters; they&apos;ll appear between the presenter
-            and the mentor(s) in the byline.
-          </p>
-        </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => patch({ byline: bylineSuggestion })}
+              disabled={disabled || !bylineSuggestion}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            >
+              Reset to suggestion
+            </button>
+            {state.byline.trim() === '' && bylineSuggestion && (
+              <span className="text-xs text-gray-500 italic">
+                (Empty — the directory will fall back to the suggestion above.)
+              </span>
+            )}
+          </div>
+        </Field>
       </Section>
 
       {props.currentUser && !props.adminView && (

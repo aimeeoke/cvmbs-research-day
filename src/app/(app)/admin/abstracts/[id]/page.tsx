@@ -132,6 +132,7 @@ export default async function AdminAbstractDetail({
     presenter_previous_rd_count:
       (submission as { presenter_previous_rd_count?: number | null })
         .presenter_previous_rd_count ?? null,
+    byline: (submission as { byline?: string | null }).byline ?? null,
     authors: initialAuthors,
   }
 

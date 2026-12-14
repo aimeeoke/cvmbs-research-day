@@ -19,9 +19,9 @@ export type FacultyOption = {
 
 // Per-author affiliation. Either department_id (CVMBS dept UUID) OR affiliation
 // (free text for a CVMBS-adjacent program or an external institution). Both
-// can be empty. Used by CoauthorState / MentorExternalState / MentorCvmbsState
-// (not-listed mode) so points can be attributed to the right department and
-// same-named people are disambiguated.
+// can be empty. Used by CoauthorState and MentorCvmbsState (not-listed mode) so
+// points can be attributed to the right department and same-named people are
+// disambiguated.
 export type AuthorAffiliationState = {
   department_id: string | null
   affiliation: string
@@ -41,22 +41,12 @@ export type MentorCvmbsState = {
   // yet in the faculty roster. Ignored when linked via the picker (department
   // comes from the linked faculty row).
   department_id: string | null
-  // Free-text affiliation for not_listed mode when the mentor isn't a CVMBS
-  // department pick (e.g. "Other CSU Department or Program" or "Non-CSU").
-  // Added 2026-10-16 so students with non-CVMBS or non-CSU faculty mentors can
-  // name their actual mentor without being forced into one of the 4 CVMBS dept
-  // chips. Ignored in picker mode.
+  // Free-text affiliation for not_listed mode (CVMBS dept, other CSU program,
+  // or external institution). Ignored in picker mode.
   affiliation: string
-  // Optional; only needed to enable Green Labs Ambassador cert credit.
+  // Required in not_listed mode so the mentor can be reached for abstract
+  // review; the UI enforces this when the "Not listed" toggle is active.
   // Ignored in picker mode (faculty roster carries the email).
-  email: string
-}
-
-export type MentorExternalState = {
-  name: string
-  department_id: string | null
-  affiliation: string
-  // Optional; needed for Green Labs Ambassador cert credit.
   email: string
 }
 
@@ -79,22 +69,18 @@ export type CoauthorState = {
  * same `affiliation` column. Points calc can classify later by matching the
  * free text against a known list of programs.
  *
- * cvmbsOnly={true} hides the two "Other" buttons — used from the CVMBS
- * Mentor "Not listed" mode, where the person is by definition CVMBS.
  */
 export function AuthorAffiliationPicker({
   value,
   onChange,
   departments,
   disabled,
-  cvmbsOnly = false,
   compact = false,
 }: {
   value: AuthorAffiliationState
   onChange: (patch: Partial<AuthorAffiliationState>) => void
   departments: DepartmentOption[]
   disabled?: boolean
-  cvmbsOnly?: boolean
   /** Slimmer chips + tighter spacing when packed inside a coauthor row. */
   compact?: boolean
 }) {
@@ -135,32 +121,28 @@ export function AuthorAffiliationPicker({
             </button>
           )
         })}
-        {!cvmbsOnly && (
-          <>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('program')
-                onChange({ department_id: null })
-              }}
-              disabled={disabled}
-              className={`${chipBase} ${mode === 'program' ? active : idle}`}
-            >
-              Other CSU Department or Program
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('external')
-                onChange({ department_id: null })
-              }}
-              disabled={disabled}
-              className={`${chipBase} ${mode === 'external' ? active : idle}`}
-            >
-              Non-CSU
-            </button>
-          </>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            setMode('program')
+            onChange({ department_id: null })
+          }}
+          disabled={disabled}
+          className={`${chipBase} ${mode === 'program' ? active : idle}`}
+        >
+          Other CSU Department or Program
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMode('external')
+            onChange({ department_id: null })
+          }}
+          disabled={disabled}
+          className={`${chipBase} ${mode === 'external' ? active : idle}`}
+        >
+          Non-CSU
+        </button>
         {mode !== 'none' && (
           <button
             type="button"
@@ -348,7 +330,7 @@ export function CvmbsMentorSlot({
             value={value.email}
             disabled={disabled}
             onChange={(e) => onChange({ email: e.target.value })}
-            placeholder="Email (optional — enables Green Labs cert credit)"
+            placeholder="Email — needed so this mentor can review the abstract"
             className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-[#1E4D2B] focus:border-[#1E4D2B]"
           />
           <div>
@@ -372,65 +354,6 @@ export function CvmbsMentorSlot({
           </div>
         </div>
       )}
-    </div>
-  )
-}
-
-export function ExternalMentorSlot({
-  value,
-  onChange,
-  departments,
-  disabled,
-}: {
-  value: MentorExternalState
-  onChange: (patch: Partial<MentorExternalState>) => void
-  departments: DepartmentOption[]
-  disabled?: boolean
-}) {
-  return (
-    <div className="border border-gray-200 rounded-lg p-3 bg-white space-y-2">
-      <label className="text-sm font-medium text-gray-800">
-        Other Mentor{' '}
-        <span className="text-xs text-gray-500 font-normal">(optional)</span>
-      </label>
-      <input
-        type="text"
-        value={value.name}
-        disabled={disabled}
-        onChange={(e) => onChange({ name: e.target.value })}
-        placeholder="Full name (e.g. Alex Chen)"
-        className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-[#1E4D2B] focus:border-[#1E4D2B]"
-      />
-      <input
-        type="email"
-        value={value.email}
-        disabled={disabled}
-        onChange={(e) => onChange({ email: e.target.value })}
-        placeholder="Email (optional — enables Green Labs cert credit)"
-        className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-[#1E4D2B] focus:border-[#1E4D2B]"
-      />
-      <div>
-        <div className="text-xs font-medium text-gray-600 mb-1">Affiliation</div>
-        <AuthorAffiliationPicker
-          value={{
-            department_id: value.department_id,
-            affiliation: value.affiliation,
-          }}
-          onChange={(p) =>
-            onChange({
-              department_id: p.department_id ?? null,
-              affiliation: p.affiliation ?? value.affiliation,
-            })
-          }
-          departments={departments}
-          disabled={disabled}
-        />
-      </div>
-      <p className="text-xs text-gray-500">
-        For non-faculty mentors — e.g. graduate students, postdocs, or mentors
-        from another institution. Only the name will appear in the byline;
-        affiliation is stored for point attribution and disambiguation.
-      </p>
     </div>
   )
 }

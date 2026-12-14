@@ -5,6 +5,7 @@ import { Plus, X, Loader2, User, Users, GraduationCap } from 'lucide-react'
 import type { SubmitterRole } from '../submit/actions'
 import { startNewSubmission } from './actions'
 import { isNextRedirectError } from '@/lib/next-redirect'
+import { NEW_SUBMISSIONS_ENABLED } from '@/lib/submissions-config'
 
 type Option = {
   value: SubmitterRole
@@ -66,6 +67,26 @@ export function NewSubmissionButton() {
         setError(e instanceof Error ? e.message : 'Could not start a new submission.')
       }
     })
+  }
+
+  if (!NEW_SUBMISSIONS_ENABLED) {
+    return (
+      <div className="flex flex-col items-end gap-1">
+        <button
+          type="button"
+          disabled
+          title="New submissions are closed for the 2027 cycle. Contact the Research Day admin if you need to add one."
+          aria-disabled="true"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-gray-200 text-gray-500 text-sm font-semibold cursor-not-allowed"
+        >
+          <Plus size={16} />
+          New submission
+        </button>
+        <span className="text-xs text-gray-500 italic">
+          Submissions closed
+        </span>
+      </div>
+    )
   }
 
   return (

@@ -144,8 +144,8 @@ export default async function AbstractsPage({
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden bg-white border border-gray-200 rounded-xl shadow-sm">
-          <table className="min-w-full text-sm">
+        <div className="overflow-x-auto bg-white border border-gray-200 rounded-xl shadow-sm">
+          <table className="w-full min-w-[820px] text-sm">
             <thead className="bg-gray-50 text-gray-700 text-xs uppercase tracking-wide">
               <tr>
                 <th className="px-4 py-3 text-left font-semibold">Presenter</th>

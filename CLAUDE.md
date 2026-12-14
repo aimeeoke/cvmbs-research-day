@@ -8,67 +8,98 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Dec 14, 2026 PM (assignment release + author-wipe hotfix)
+### ▶️ Resume HERE — Dec 14, 2026 PM (full session summary)
 
-Single commit `3fcb240`, pushed to `main`, Vercel deployed. Two shipped
-together:
+Pushed to `main`, all Vercel-deployed. Session spanned four commits —
+start with `3fcb240`, end with the portal cleanup. Six shipped pieces:
 
-1. **Release oral/poster assignments to presenters.** The committee ticks
-   boxes on `/admin/oral-review`; admin flips a single flag to broadcast
-   the decisions to the portal.
-   - Migration `2026-12-14_assignments_released.sql`: adds
+1. **Release oral/poster assignments to presenters.** Commit `3fcb240`.
+   Committee ticks boxes on `/admin/oral-review`; admin flips a single
+   flag to broadcast the decisions to the portal.
+   - Migration `2026-12-14_assignments_released.sql` adds
      `events.assignments_released_at` (nullable; NULL = not released) +
-     a second RLS SELECT policy on `oral_review_selections` so presenters
-     (and mentors/submitters, via `current_user_can_access_submission`)
-     read their own submission's row only after release. Admin/committee
-     policies from 2026-12-01 still apply (unioned).
-   - `/admin/oral-review` gets a release-status card above the candidates
-     table (`release-toggle.tsx`). Admin-only button — committee members
-     see state but can't flip. `setAssignmentsReleased()` in `actions.ts`
-     writes `assignments_released_at` on the active event.
-   - `/submit` shows a green "Your format assignment: Oral/Poster" banner
-     in the Preferences section and disables the preferred-format radios
-     once released. Admin view (`/admin/abstracts/[id]`) shows a gray info
-     banner but keeps radios editable for overrides.
+     a second RLS SELECT policy on `oral_review_selections` so
+     presenters (and mentors/submitters, via
+     `current_user_can_access_submission`) read their own submission's
+     row only after release. Admin/committee policies from 2026-12-01
+     still apply (unioned).
+   - `/admin/oral-review` gets a release-status card above the
+     candidates table (`release-toggle.tsx`). Admin-only button —
+     committee members see state but can't flip.
+     `setAssignmentsReleased()` in `actions.ts` writes
+     `assignments_released_at` on the active event.
    - `/abstracts` shows a Format column (green Oral pill, blue Poster
-     pill) that appears only after release. Column header hides pre-
-     release so presenters don't see empty "—" placeholders.
+     pill) that appears only after release.
    - Assignment is **derived**, not denormalized: presence of a row in
-     `oral_review_selections` = Oral, absence = Poster. Committee tweaks
-     post-release are visible live (not frozen) — that was intentional,
-     the alternative was adding + syncing `submissions.assigned_format`.
+     `oral_review_selections` = Oral, absence = Poster. Committee
+     tweaks post-release are visible live (not frozen) — intentional.
 
-2. **Author-wipe hotfix** (same commit). While Aimee was testing the
-   release flow, a separate bug surfaced: mentors who opened an abstract
-   to review the content were saving back empty author state and wiping
-   the presenter + mentor rows wholesale. After a save, the mentor also
-   lost their own RLS access (no author row = no path 3/4/5 match) and
-   their abstracts disappeared from `/abstracts`. Root cause: the
-   Presenter and Faculty Mentor name inputs clear `profile_id` /
-   `faculty_id` on every keystroke — a single accidental backspace in a
-   picker input, followed by Save, was enough to drop a row (empty
-   `display_name` → `serializeAuthors` filters it out → wholesale
-   delete+reinsert runs with an empty list). Two layers of fix:
-   - **Server guard** in `submit/actions.ts`: `persistSubmission` only
-     rewrites `submission_authors` when the caller is the submitter or
-     has admin access. Mentor saves still update title/abstract/byline/
-     research classification/etc. — authors are left intact. **This is
-     the load-bearing fix.** Even if the UI regresses, the DB rows
-     survive.
-   - **UI lock** in `submit-form.tsx`: for non-submitter non-admin
-     viewers, the Presenter name/email inputs, all three Mentor slots,
-     and the Coauthors list are disabled with a gray hint telling the
-     mentor to ask the submitter or admin to fix author data.
-   Aimee manually backfilled every damaged abstract from an earlier
-   download before shipping the fix. See "Mentor access pattern" below
-   for the updated rules.
+2. **Author-wipe bug** (commit `3fcb240` overcorrected, `fffee52`
+   fixed properly). Mentors reviewing abstracts were saving back empty
+   author state and wiping the presenter + mentor rows wholesale. Root
+   cause: the picker name inputs cleared `profile_id` / `faculty_id`
+   on every keystroke, so a single accidental backspace produced a row
+   with empty name + null id that `serializeAuthors` filtered out —
+   and the wholesale delete+reinsert ran with an empty list. Losing
+   the mentor's own author row also cost them RLS access and their
+   abstracts vanished from `/abstracts`. The initial fix locked the
+   entire author section for mentors (`3fcb240`) but Aimee wanted
+   mentors + presenters editing authors through the 1/4 deadline, so
+   `fffee52` unlocked everything with surgical root-cause fixes:
+   - Picker inputs **no longer clear the identity on keystroke** —
+     typing keeps `faculty_id`/`profile_id` intact. Unlink still
+     works by emptying the field, picking a different suggestion, or
+     toggling to "Not listed".
+   - Server safety net in `persistSubmission`: if the incoming author
+     list serializes to empty but the DB still has rows, skip the
+     wipe entirely (silent no-op on authors; other fields still save).
+   - Aimee manually backfilled every damaged abstract from a prior
+     download before the fix shipped.
+
+3. **Classification locked for mentors** (`fffee52`). The one
+   presenter-identity field we chose to lock for non-submitter non-
+   admin viewers. Department / Program / Affiliations / Byline all
+   stay editable — many presenters still have those blank and mentors
+   are actively helping fill them in. Presenter name + email + mentor
+   slots + coauthors are back to editable.
+
+4. **"Presentation details" section** (commit `246f6aa`). New read-
+   only section below Preferences on `/submit`. Shows the committee's
+   final oral/poster assignment (once released) plus three placeholder
+   rows — Session, Date & time, Presentation # — that will be
+   populated later from an admin-only scheduling tool **we have not
+   built yet**. Visible to presenters, mentors, and admin as view-only
+   for now. Replaces the big green "Your format assignment" banner
+   that used to live inside Preferences. Also locks preferred-format
+   radios for mentors always (not just post-release); the submitter
+   still owns the preference until release.
+
+5. **Green Labs cert section verified working for mentors**
+   (no code change). `author-certs-section.tsx` + `computeAuthorRows`
+   in `submit-form.tsx` already iterate over mentors — picker-mode
+   mentors get their email from the faculty roster, not-listed
+   mentors use the typed email. Aimee confirmed in-browser that the
+   section renders on her view with mentor rows and upload buttons.
+   False alarm; no change shipped.
+
+6. **Close new submissions + horizontal scroll** (commit pending at
+   session close, see bottom of file). New-submissions UI button is
+   grayed out with "Submissions closed" caption and the server action
+   refuses too. **To re-open next cycle:** flip
+   `NEW_SUBMISSIONS_ENABLED` in `src/lib/submissions-config.ts` from
+   `false` to `true`. Also added horizontal scroll (`overflow-x-auto`
+   + `min-w-[820px]`) to the `/abstracts` portal table since the
+   Format column added in #1 pushed it past the viewport width on
+   mid-sized screens.
 
 Migration `2026-12-14_assignments_released.sql` already applied in
-Supabase (Aimee ran it before encountering the author-wipe bug).
+Supabase (Aimee ran it before testing uncovered the author-wipe bug).
 
 Next on resume: deferred items from `tasks/mentor-access-handoff-
-2026-12-14.md` still open (picker-mode email stamping, pre-event audit,
-admin mentor dashboard, external-mentor `allow_review_access` flag).
+2026-12-14.md` still open (picker-mode email stamping, pre-event
+audit, admin mentor dashboard, external-mentor `allow_review_access`
+flag). Plus the admin scheduling tool to populate Session / Date &
+time / Presentation # for the Presentation details section.
 
 ---
 

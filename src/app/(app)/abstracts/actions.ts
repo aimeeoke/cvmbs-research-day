@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createDraftSubmission, type SubmitterRole } from '../submit/actions'
+import { NEW_SUBMISSIONS_ENABLED } from '@/lib/submissions-config'
 
 const VALID_ROLES: SubmitterRole[] = ['presenter', 'submitter', 'mentor']
 
@@ -12,6 +13,11 @@ const VALID_ROLES: SubmitterRole[] = ['presenter', 'submitter', 'mentor']
  * presenter or a mentor) and redirect straight to its edit page.
  */
 export async function startNewSubmission(role: SubmitterRole = 'submitter') {
+  if (!NEW_SUBMISSIONS_ENABLED) {
+    throw new Error(
+      'New submissions are closed for the 2027 cycle. Contact the Research Day admin if you need to add one.'
+    )
+  }
   const safeRole: SubmitterRole = VALID_ROLES.includes(role) ? role : 'submitter'
   const id = await createDraftSubmission(safeRole)
   redirect(`/submit?id=${id}`)

@@ -314,6 +314,25 @@ async function persistSubmission(
 
   if (updErr) throw new Error(updErr.message)
 
+  // Author rows are the submitter's responsibility (plus admin/committee for
+  // fix-ups). A mentor who logs in to review/polish the abstract text must
+  // not rewrite the author list — if their form state is incomplete for any
+  // reason, a delete+reinsert would wipe the presenter and mentor rows out
+  // from under the real owner. Skip the author replace entirely for anyone
+  // who isn't the submitter or admin/committee. Those users can still edit
+  // title/abstract/byline/etc. via the `update patch` above.
+  const { data: ownershipRow } = await supabase
+    .from('submissions')
+    .select('submitter_id')
+    .eq('id', submissionId)
+    .maybeSingle()
+  const isSubmitter = ownershipRow?.submitter_id === user.id
+  const canRewriteAuthors = isSubmitter || hasAdminAccess
+
+  if (!canRewriteAuthors) {
+    return
+  }
+
   // Replace authors wholesale — simple and correct for this scale.
   const { error: delErr } = await supabase
     .from('submission_authors')

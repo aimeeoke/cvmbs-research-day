@@ -1,7 +1,9 @@
 import Link from 'next/link'
 import { Mic } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
+import { getCurrentUser } from '@/lib/auth'
 import { OralReviewBrowser, type OralCandidate } from './oral-review-browser'
+import { ReleaseToggle } from './release-toggle'
 
 export const metadata = { title: 'Oral review · Admin' }
 export const dynamic = 'force-dynamic'
@@ -18,27 +20,38 @@ const EXCLUDED_CLASSIFICATIONS = new Set([
 
 export default async function OralReviewPage() {
   const supabase = await createClient()
+  const user = await getCurrentUser()
+  const isAdmin = !!user?.isAdmin
 
-  const [{ data: departments }, { data: submissionsRaw, error }, { data: selected }] =
-    await Promise.all([
-      supabase.from('departments').select('id, name').order('sort_order'),
-      supabase
-        .from('submissions')
-        .select(
-          `id, title, status,
-           department_id, program, classification,
-           session_preference, preferred_presentation_type,
-           research_type, research_stage,
-           previously_presented, previous_format, presenter_previous_rd_count,
-           submission_authors(
-             display_name, is_presenter, is_mentor, position,
-             department_id, affiliation, faculty_id, mentor_slot,
-             faculty:faculty_id(department_id)
-           )`
-        )
-        .in('status', ['submitted', 'finalized']),
-      supabase.from('oral_review_selections').select('submission_id'),
-    ])
+  const [
+    { data: departments },
+    { data: submissionsRaw, error },
+    { data: selected },
+    { data: eventRow },
+  ] = await Promise.all([
+    supabase.from('departments').select('id, name').order('sort_order'),
+    supabase
+      .from('submissions')
+      .select(
+        `id, title, status,
+         department_id, program, classification,
+         session_preference, preferred_presentation_type,
+         research_type, research_stage,
+         previously_presented, previous_format, presenter_previous_rd_count,
+         submission_authors(
+           display_name, is_presenter, is_mentor, position,
+           department_id, affiliation, faculty_id, mentor_slot,
+           faculty:faculty_id(department_id)
+         )`
+      )
+      .in('status', ['submitted', 'finalized']),
+    supabase.from('oral_review_selections').select('submission_id'),
+    supabase
+      .from('events')
+      .select('assignments_released_at')
+      .eq('is_active', true)
+      .maybeSingle(),
+  ])
 
   if (error) {
     return (
@@ -189,6 +202,11 @@ export default async function OralReviewPage() {
           Tick a presenter to pencil them in; the counters below update live.
         </p>
       </div>
+
+      <ReleaseToggle
+        releasedAt={eventRow?.assignments_released_at ?? null}
+        canToggle={isAdmin}
+      />
 
       <OralReviewBrowser
         candidates={candidates}

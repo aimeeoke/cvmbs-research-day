@@ -39,6 +39,7 @@ export default async function SubmitPage({
     { data: departments },
     { data: facultyRows },
     { data: submission, error: subErr },
+    { data: oralSelection },
   ] = await Promise.all([
     supabase.from('events').select('*').eq('is_active', true).maybeSingle(),
     supabase.from('departments').select('id, name, short_name').order('sort_order'),
@@ -53,6 +54,13 @@ export default async function SubmitPage({
       .from('submissions')
       .select('*, submission_authors(*)')
       .eq('id', id)
+      .maybeSingle(),
+    // RLS gates this to admins/committee always, and to presenters only
+    // after events.assignments_released_at is set. Missing row = Poster.
+    supabase
+      .from('oral_review_selections')
+      .select('submission_id')
+      .eq('submission_id', id)
       .maybeSingle(),
   ])
 
@@ -261,6 +269,12 @@ export default async function SubmitPage({
     if (match) initialAmbassadorCerts[key] = toUserCert(match)
   }
 
+  const assignmentsReleased = !!(
+    event as { assignments_released_at?: string | null }
+  ).assignments_released_at
+  const assignedPresentationType: 'Oral' | 'Poster' | null =
+    assignmentsReleased ? (oralSelection ? 'Oral' : 'Poster') : null
+
   return (
     <SubmitForm
       submissionId={submission.id}
@@ -282,6 +296,8 @@ export default async function SubmitPage({
           : null
       }
       initialAmbassadorCerts={initialAmbassadorCerts}
+      assignmentsReleased={assignmentsReleased}
+      assignedPresentationType={assignedPresentationType}
     />
   )
 }

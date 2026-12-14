@@ -67,6 +67,13 @@ type Props = {
   // the signed-in user's own email if they aren't on it). Keyed by lowercased
   // email. Null-value keys stay out; missing keys render as "not registered".
   initialAmbassadorCerts?: Record<string, UserAmbassadorCert>
+  // Committee's final oral/poster assignment, surfaced once the admin has
+  // released assignments on /admin/oral-review. When released + non-admin
+  // view: the preferred-format radios lock and a banner shows the assignment.
+  // When released + admin view: banner shows assignment, radios stay editable.
+  // When not released: both are null/false and this section behaves as before.
+  assignmentsReleased?: boolean
+  assignedPresentationType?: 'Oral' | 'Poster' | null
 }
 
 type PresenterFields = {
@@ -591,6 +598,17 @@ export function SubmitForm(props: Props) {
       status === 'finalized' ||
       status === 'withdrawn'
 
+  // Author rows (Presenter + Mentors + Coauthors) are the submitter's
+  // responsibility. Mentors reviewing an abstract can edit everything else
+  // — title, abstract body, byline, research classification, etc. — but
+  // must NOT edit the author list. A single fat-fingered backspace in a
+  // name input would clear the identity link (profile_id / faculty_id) on
+  // keystroke and wipe the row from serializeAuthors. This matches the
+  // server-side guard in persistSubmission (only submitter/admin may rewrite
+  // submission_authors).
+  const authorsLocked =
+    !props.adminView && !props.isSubmitter
+
   const patch = (p: Partial<FormState>) => setState((s) => ({ ...s, ...p }))
 
   const toSubmissionInput = (s: FormState): SubmissionInput => ({
@@ -729,6 +747,13 @@ export function SubmitForm(props: Props) {
         title="Presenter"
         hint="Who's actually presenting on the day. Drives assignments and program credit."
       >
+        {authorsLocked && (
+          <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700">
+            Presenter, Mentors, and Coauthors are set by the submitter. If any
+            of these are wrong, ask the submitter (or the Research Day admin)
+            to fix them.
+          </div>
+        )}
         <div className="grid sm:grid-cols-2 gap-4">
           <Field
             label="Full name (First Last)"
@@ -738,7 +763,7 @@ export function SubmitForm(props: Props) {
             <input
               type="text"
               value={state.presenter.name}
-              disabled={disabled}
+              disabled={disabled || authorsLocked}
               onChange={(e) =>
                 patch({
                   presenter: {
@@ -761,7 +786,7 @@ export function SubmitForm(props: Props) {
             <input
               type="email"
               value={state.presenter.email}
-              disabled={disabled}
+              disabled={disabled || authorsLocked}
               onChange={(e) =>
                 patch({ presenter: { ...state.presenter, email: e.target.value } })
               }
@@ -842,7 +867,7 @@ export function SubmitForm(props: Props) {
           }
           facultyOptions={props.facultyOptions}
           departments={props.departments}
-          disabled={disabled}
+          disabled={disabled || authorsLocked}
         />
         <CvmbsMentorSlot
           label="Faculty Mentor 2 (optional)"
@@ -852,7 +877,7 @@ export function SubmitForm(props: Props) {
           }
           facultyOptions={props.facultyOptions}
           departments={props.departments}
-          disabled={disabled}
+          disabled={disabled || authorsLocked}
         />
         <CvmbsMentorSlot
           label="Mentor 3 (optional)"
@@ -860,7 +885,7 @@ export function SubmitForm(props: Props) {
           onChange={(p) => patch({ mentor_3: { ...state.mentor_3, ...p } })}
           facultyOptions={props.facultyOptions}
           departments={props.departments}
-          disabled={disabled}
+          disabled={disabled || authorsLocked}
         />
       </Section>
 
@@ -923,7 +948,7 @@ export function SubmitForm(props: Props) {
           value={state.coauthors}
           onChange={(next) => patch({ coauthors: next })}
           departments={props.departments}
-          disabled={disabled}
+          disabled={disabled || authorsLocked}
         />
       </Section>
 
@@ -1020,24 +1045,54 @@ export function SubmitForm(props: Props) {
       </Section>
 
       <Section title="Preferences">
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          <strong>There are only 32 oral presentation slots.</strong> Individuals who
-          have not previously given an oral presentation will be prioritized in format
-          assignment.
-        </div>
+        {props.assignmentsReleased && props.assignedPresentationType ? (
+          props.adminView ? (
+            <div className="rounded-md border border-gray-300 bg-gray-50 px-3 py-2 text-sm text-gray-800">
+              <strong>Released to presenters:</strong>{' '}
+              {props.assignedPresentationType}. Presenters no longer see the
+              preferred-format radios — you can still edit as admin.
+            </div>
+          ) : (
+            <div className="rounded-md border border-green-300 bg-green-50 px-3 py-3 text-sm text-green-900">
+              <div className="font-semibold text-base text-green-900">
+                Your format assignment:{' '}
+                <span className="inline-block px-2 py-0.5 rounded bg-green-700 text-white text-sm ml-1">
+                  {props.assignedPresentationType}
+                </span>
+              </div>
+              <p className="mt-1 text-green-800">
+                The planning committee has finalized oral and poster
+                assignments. Your preferred-format selection is now locked
+                {props.assignedPresentationType === 'Oral'
+                  ? ' — congratulations on being selected for an oral slot!'
+                  : '. Session time and poster details will follow by email.'}
+              </p>
+            </div>
+          )
+        ) : (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <strong>There are only 32 oral presentation slots.</strong> Individuals who
+            have not previously given an oral presentation will be prioritized in format
+            assignment.
+          </div>
+        )}
         <Field label="Preferred presentation type">
           <div className="flex flex-wrap gap-2">
-            {PRESENTATION_PREFS.map((p) => (
-              <RadioButton
-                key={p}
-                name="preferred_presentation_type"
-                value={p}
-                checked={state.preferred_presentation_type === p}
-                disabled={disabled}
-                onChange={() => patch({ preferred_presentation_type: p })}
-                label={p}
-              />
-            ))}
+            {PRESENTATION_PREFS.map((p) => {
+              const preferredLocked =
+                !!props.assignmentsReleased && !props.adminView
+              return (
+                <RadioButton
+                  key={p}
+                  name="preferred_presentation_type"
+                  value={p}
+                  checked={state.preferred_presentation_type === p}
+                  disabled={disabled || preferredLocked}
+                  onChange={() => patch({ preferred_presentation_type: p })}
+                  label={p}
+                />
+              )
+            })}
           </div>
         </Field>
         <Field label="Session preference">

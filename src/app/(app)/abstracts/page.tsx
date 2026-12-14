@@ -45,18 +45,41 @@ export default async function AbstractsPage({
 
   const supabase = await createClient()
 
-  const { data: submissions, error } = await supabase
-    .from('submissions')
-    .select(
-      `id, title, status, submitter_id, withdrawal_requested_at, created_at,
-       submission_authors(
-         display_name, email, is_presenter, is_mentor, profile_id, faculty_id,
-         profiles(first_name, last_name, full_name),
-         faculty(full_name)
-       )`
+  const [
+    { data: submissions, error },
+    { data: eventRow },
+    { data: oralSelectionsRaw },
+  ] = await Promise.all([
+    supabase
+      .from('submissions')
+      .select(
+        `id, title, status, submitter_id, withdrawal_requested_at, created_at,
+         submission_authors(
+           display_name, email, is_presenter, is_mentor, profile_id, faculty_id,
+           profiles(first_name, last_name, full_name),
+           faculty(full_name)
+         )`
+      )
+      .order('created_at', { ascending: false })
+      .returns<SubmissionRow[]>(),
+    supabase
+      .from('events')
+      .select('assignments_released_at')
+      .eq('is_active', true)
+      .maybeSingle(),
+    // RLS only returns rows the viewer is allowed to see. Post-release, that
+    // includes rows for any submission the viewer can access (their own, or
+    // ones they mentor / are presenter on). Pre-release it's empty for non-
+    // admins — matches "assignment hidden" behavior.
+    supabase.from('oral_review_selections').select('submission_id'),
+  ])
+
+  const assignmentsReleased = !!eventRow?.assignments_released_at
+  const oralSelectedIds = new Set(
+    ((oralSelectionsRaw ?? []) as { submission_id: string }[]).map(
+      (r) => r.submission_id
     )
-    .order('created_at', { ascending: false })
-    .returns<SubmissionRow[]>()
+  )
 
   if (error) {
     return (
@@ -69,7 +92,16 @@ export default async function AbstractsPage({
     )
   }
 
-  const rows = (submissions ?? []).map((s) => summarize(s, user.id, user.email))
+  const rows = (submissions ?? []).map((s) => {
+    const base = summarize(s, user.id, user.email)
+    const assignedPresentationType: 'Oral' | 'Poster' | null =
+      assignmentsReleased
+        ? oralSelectedIds.has(s.id)
+          ? 'Oral'
+          : 'Poster'
+        : null
+    return { ...base, assignedPresentationType }
+  })
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
@@ -119,6 +151,9 @@ export default async function AbstractsPage({
                 <th className="px-4 py-3 text-left font-semibold">Presenter</th>
                 <th className="px-4 py-3 text-left font-semibold">Title</th>
                 <th className="px-4 py-3 text-left font-semibold">Status</th>
+                {assignmentsReleased && (
+                  <th className="px-4 py-3 text-left font-semibold">Format</th>
+                )}
                 <th className="px-4 py-3 text-left font-semibold">My role</th>
                 <th className="px-4 py-3 text-right font-semibold">Action</th>
               </tr>
@@ -151,6 +186,15 @@ export default async function AbstractsPage({
                       </div>
                     )}
                   </td>
+                  {assignmentsReleased && (
+                    <td className="px-4 py-3 align-top">
+                      {r.assignedPresentationType ? (
+                        <FormatPill format={r.assignedPresentationType} />
+                      ) : (
+                        <span className="text-xs text-gray-400">—</span>
+                      )}
+                    </td>
+                  )}
                   <td className="px-4 py-3 align-top">
                     <div className="flex flex-wrap gap-1">
                       {r.myRoles.map((role) => (
@@ -231,6 +275,20 @@ function flashMessage(flash: string | undefined): string | null {
     default:
       return null
   }
+}
+
+function FormatPill({ format }: { format: 'Oral' | 'Poster' }) {
+  const tone =
+    format === 'Oral'
+      ? 'bg-[#1E4D2B] text-white'
+      : 'bg-blue-100 text-blue-900'
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${tone}`}
+    >
+      {format}
+    </span>
+  )
 }
 
 function StatusPill({ status }: { status: SubmissionStatus }) {

@@ -3,10 +3,8 @@ import { CheckCircle2, FileText } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/auth'
 import type { SubmissionStatus } from '@/lib/types/database'
-import { RichTextView } from '@/components/rich-text-view'
-import { richTextIsEmpty } from '@/lib/rich-text'
 import { NewSubmissionButton } from './new-submission-button'
-import { RowActions } from './row-actions'
+import { AbstractsTable, type AbstractRow } from './abstracts-table'
 
 export const metadata = { title: 'Abstract Portal · CVMBS Research Day' }
 
@@ -92,7 +90,7 @@ export default async function AbstractsPage({
     )
   }
 
-  const rows = (submissions ?? []).map((s) => {
+  const rows: AbstractRow[] = (submissions ?? []).map((s) => {
     const base = summarize(s, user.id, user.email)
     const assignedPresentationType: 'Oral' | 'Poster' | null =
       assignmentsReleased
@@ -144,83 +142,7 @@ export default async function AbstractsPage({
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto bg-white border border-gray-200 rounded-xl shadow-sm">
-          <table className="w-full min-w-[820px] text-sm">
-            <thead className="bg-gray-50 text-gray-700 text-xs uppercase tracking-wide">
-              <tr>
-                <th className="px-4 py-3 text-left font-semibold">Presenter</th>
-                <th className="px-4 py-3 text-left font-semibold">Title</th>
-                <th className="px-4 py-3 text-left font-semibold">Status</th>
-                {assignmentsReleased && (
-                  <th className="px-4 py-3 text-left font-semibold">Format</th>
-                )}
-                <th className="px-4 py-3 text-left font-semibold">My role</th>
-                <th className="px-4 py-3 text-right font-semibold">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {rows.map((r) => (
-                <tr key={r.id} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 align-top">
-                    <div className="font-medium text-gray-900">
-                      {r.presenterFirst || r.presenterLast
-                        ? `${r.presenterFirst ?? ''} ${r.presenterLast ?? ''}`.trim()
-                        : r.presenterDisplay || <em className="text-gray-400">Not set</em>}
-                    </div>
-                    {r.presenterEmail && (
-                      <div className="text-xs text-gray-500">{r.presenterEmail}</div>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 align-top text-gray-800">
-                    {richTextIsEmpty(r.title) ? (
-                      <em className="text-gray-400">Untitled draft</em>
-                    ) : (
-                      <RichTextView html={r.title} inline />
-                    )}
-                  </td>
-                  <td className="px-4 py-3 align-top">
-                    <StatusPill status={r.status} />
-                    {r.withdrawalRequestedAt && r.status !== 'withdrawn' && (
-                      <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-medium">
-                        Withdrawal requested
-                      </div>
-                    )}
-                  </td>
-                  {assignmentsReleased && (
-                    <td className="px-4 py-3 align-top">
-                      {r.assignedPresentationType ? (
-                        <FormatPill format={r.assignedPresentationType} />
-                      ) : (
-                        <span className="text-xs text-gray-400">—</span>
-                      )}
-                    </td>
-                  )}
-                  <td className="px-4 py-3 align-top">
-                    <div className="flex flex-wrap gap-1">
-                      {r.myRoles.map((role) => (
-                        <span
-                          key={role}
-                          className="inline-flex items-center px-2 py-0.5 rounded bg-gray-100 text-gray-800 text-xs font-medium"
-                        >
-                          {role}
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 align-top text-right">
-                    <RowActions
-                      submissionId={r.id}
-                      status={r.status}
-                      editable={r.editable}
-                      isSubmitter={r.isSubmitter}
-                      withdrawalRequestedAt={r.withdrawalRequestedAt}
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <AbstractsTable rows={rows} assignmentsReleased={assignmentsReleased} />
       )}
     </div>
   )
@@ -275,42 +197,4 @@ function flashMessage(flash: string | undefined): string | null {
     default:
       return null
   }
-}
-
-function FormatPill({ format }: { format: 'Oral' | 'Poster' }) {
-  const tone =
-    format === 'Oral'
-      ? 'bg-[#1E4D2B] text-white'
-      : 'bg-blue-100 text-blue-900'
-  return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${tone}`}
-    >
-      {format}
-    </span>
-  )
-}
-
-function StatusPill({ status }: { status: SubmissionStatus }) {
-  const tone =
-    status === 'draft'
-      ? 'bg-gray-100 text-gray-700'
-      : status === 'submitted'
-        ? 'bg-blue-100 text-blue-800'
-        : status === 'finalized'
-          ? 'bg-[#1E4D2B] text-white'
-          : 'bg-red-100 text-red-800'
-  const label =
-    status === 'draft'
-      ? 'Draft saved'
-      : status === 'submitted'
-        ? 'Submitted'
-        : status === 'finalized'
-          ? 'Finalized'
-          : 'Withdrawn'
-  return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${tone}`}>
-      {label}
-    </span>
-  )
 }

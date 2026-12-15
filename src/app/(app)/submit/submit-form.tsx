@@ -37,6 +37,7 @@ import {
   type AuthorRow,
 } from './author-certs-section'
 import { isNextRedirectError } from '@/lib/next-redirect'
+import { timeForSession } from '@/lib/presentation-schedule'
 
 type Department = { id: string; name: string; short_name?: string | null }
 
@@ -74,6 +75,12 @@ type Props = {
   // When not released: both are null/false and this section behaves as before.
   assignmentsReleased?: boolean
   assignedPresentationType?: 'Oral' | 'Poster' | null
+  // Second release gate — set by admin once per-abstract session/time/#
+  // assignments are finalized. When released, non-null session/# values
+  // replace the "To be announced" placeholders in Presentation details.
+  scheduleReleased?: boolean
+  assignedSession?: string | null
+  presentationNumber?: string | null
 }
 
 type PresenterFields = {
@@ -1148,6 +1155,9 @@ export function SubmitForm(props: Props) {
       <PresentationDetailsSection
         assignmentsReleased={!!props.assignmentsReleased}
         assignedPresentationType={props.assignedPresentationType ?? null}
+        scheduleReleased={!!props.scheduleReleased}
+        assignedSession={props.assignedSession ?? null}
+        presentationNumber={props.presentationNumber ?? null}
       />
 
       {!disabled && (
@@ -1304,19 +1314,25 @@ const inputClass =
 
 /**
  * Read-only "Presentation details" block below Preferences. Shows the
- * committee's final oral/poster assignment (once released) plus three
- * placeholder rows for Session / Date & time / Presentation # that will
- * be populated later from an admin-only tool we haven't built yet.
- * Visible to presenters, mentors, and admin alike — all see it view-only
- * for now. The assigned format is derived in /submit/page.tsx from
- * oral_review_selections + events.assignments_released_at.
+ * committee's final oral/poster assignment (once released) plus the
+ * admin-scheduled Session / Time / Presentation #. Two independent
+ * release gates — assignmentsReleased controls the format pill;
+ * scheduleReleased controls session/time/#. Half-filled rows stay as
+ * "To be announced" even after schedule release so the admin can
+ * publish progressively. Time is derived from the session string.
  */
 function PresentationDetailsSection({
   assignmentsReleased,
   assignedPresentationType,
+  scheduleReleased,
+  assignedSession,
+  presentationNumber,
 }: {
   assignmentsReleased: boolean
   assignedPresentationType: 'Oral' | 'Poster' | null
+  scheduleReleased: boolean
+  assignedSession: string | null
+  presentationNumber: string | null
 }) {
   const released = assignmentsReleased && !!assignedPresentationType
   const placeholder = (
@@ -1328,6 +1344,27 @@ function PresentationDetailsSection({
     </span>
   )
 
+  const sessionValue =
+    scheduleReleased && assignedSession ? (
+      <span className="text-sm text-gray-900">{assignedSession}</span>
+    ) : (
+      placeholder
+    )
+  const timeDerived = scheduleReleased ? timeForSession(assignedSession) : null
+  const timeValue = timeDerived ? (
+    <span className="text-sm text-gray-900">{timeDerived}</span>
+  ) : (
+    placeholder
+  )
+  const numberValue =
+    scheduleReleased && presentationNumber ? (
+      <span className="text-sm text-gray-900 font-medium">
+        {presentationNumber}
+      </span>
+    ) : (
+      placeholder
+    )
+
   return (
     <Section
       title="Presentation details"
@@ -1336,15 +1373,15 @@ function PresentationDetailsSection({
       {released && assignedPresentationType === 'Oral' && (
         <div className="rounded-md border border-green-300 bg-green-50 px-3 py-2 text-sm text-green-900">
           Congratulations on being selected for an oral presentation!
-          Session, date &amp; time, and your presentation number will
-          appear below once the schedule is finalized.
+          Session, time, and your presentation number appear below once
+          the schedule is finalized.
         </div>
       )}
       {released && assignedPresentationType === 'Poster' && (
         <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
-          You&apos;ve been assigned a poster presentation. Session, date
-          &amp; time, and your poster number will appear below once the
-          schedule is finalized.
+          You&apos;ve been assigned a poster presentation. Session, time,
+          and your poster number appear below once the schedule is
+          finalized.
         </div>
       )}
       <dl className="divide-y divide-gray-100 border border-gray-200 rounded-md bg-white">
@@ -1358,9 +1395,9 @@ function PresentationDetailsSection({
             )
           }
         />
-        <PresentationDetailRow label="Session" value={placeholder} />
-        <PresentationDetailRow label="Date & time" value={placeholder} />
-        <PresentationDetailRow label="Presentation #" value={placeholder} />
+        <PresentationDetailRow label="Session" value={sessionValue} />
+        <PresentationDetailRow label="Time" value={timeValue} />
+        <PresentationDetailRow label="Presentation #" value={numberValue} />
       </dl>
     </Section>
   )

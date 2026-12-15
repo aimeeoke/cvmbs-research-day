@@ -13,6 +13,7 @@ import {
   formatEventTime,
   type CsvColumn,
 } from '@/lib/csv-export'
+import { timeForSession } from '@/lib/presentation-schedule'
 import { AdminDeleteButton } from './admin-delete-button'
 
 export type BrowserRow = {
@@ -41,6 +42,12 @@ export type BrowserRow = {
   previous_format: string | null
   /** 0, 1, 2, 3, 4 (="4 or more"); NULL on legacy drafts. */
   presenter_previous_rd_count: number | null
+  /** Oral/Poster assignment; null pre-release. Derived from oral_review_selections. */
+  assigned_format: 'Oral' | 'Poster' | null
+  /** Admin-set session (free text, e.g. "Session I - Boardroom"). */
+  assigned_session: string | null
+  /** Admin-set free-text presentation # (e.g. "1A-3" or "P47"). */
+  presentation_number: string | null
   submitter_name: string
   submitter_email: string | null
   presenter_name: string | null
@@ -520,6 +527,12 @@ const COMMITTEE_CSV_COLUMNS: CsvColumn<BrowserRow>[] = [
   // Format + session
   { header: 'Preferred presentation type', value: (r) => r.preferred_presentation_type ?? '' },
   { header: 'Session preference', value: (r) => r.session_preference ?? '' },
+
+  // Committee-assigned schedule (blank pre-release / pre-assignment)
+  { header: 'Assigned format', value: (r) => r.assigned_format ?? '' },
+  { header: 'Assigned session', value: (r) => r.assigned_session ?? '' },
+  { header: 'Assigned time', value: (r) => timeForSession(r.assigned_session) ?? '' },
+  { header: 'Presentation #', value: (r) => r.presentation_number ?? '' },
 
   // Priors — core input for "new oral presenter" preference
   { header: 'Previously presented at RD?', value: (r) => yesNo(r.previously_presented) },

@@ -275,6 +275,16 @@ export default async function SubmitPage({
   const assignedPresentationType: 'Oral' | 'Poster' | null =
     assignmentsReleased ? (oralSelection ? 'Oral' : 'Poster') : null
 
+  const scheduleReleased = !!(
+    event as { schedule_released_at?: string | null }
+  ).schedule_released_at
+  const assignedSession =
+    (submission as { assigned_session?: string | null }).assigned_session ??
+    null
+  const presentationNumber =
+    (submission as { presentation_number?: string | null })
+      .presentation_number ?? null
+
   return (
     <SubmitForm
       submissionId={submission.id}
@@ -298,6 +308,9 @@ export default async function SubmitPage({
       initialAmbassadorCerts={initialAmbassadorCerts}
       assignmentsReleased={assignmentsReleased}
       assignedPresentationType={assignedPresentationType}
+      scheduleReleased={scheduleReleased}
+      assignedSession={assignedSession}
+      presentationNumber={presentationNumber}
     />
   )
 }

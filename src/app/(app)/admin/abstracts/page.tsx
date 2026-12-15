@@ -30,28 +30,39 @@ export default async function AdminAbstractsPage({
   const supabase = await createClient()
   const currentUser = await getCurrentUser()
 
-  const [{ data: departments }, { data: submissionsRaw, error }] =
-    await Promise.all([
-      supabase.from('departments').select('id, name').order('sort_order'),
-      supabase
-        .from('submissions')
-        .select(
-          `id, title, abstract, status, created_at, submitted_at, finalized_at,
-           withdrawal_requested_at,
-           department_id, program, classification, affiliations,
-           session_preference, preferred_presentation_type,
-           research_type, research_stage, funding,
-           previously_presented, previous_format, presenter_previous_rd_count,
-           submitter_id,
-           submitter:profiles!submissions_submitter_id_fkey(email, full_name),
-           submission_authors(
-             display_name, email, is_presenter, is_mentor, position,
-             department_id, affiliation, faculty_id, mentor_slot,
-             faculty:faculty_id(department_id)
-           )`
-        )
-        .order('created_at', { ascending: false }),
-    ])
+  const [
+    { data: departments },
+    { data: submissionsRaw, error },
+    { data: oralSelectionsRaw },
+    { data: eventRow },
+  ] = await Promise.all([
+    supabase.from('departments').select('id, name').order('sort_order'),
+    supabase
+      .from('submissions')
+      .select(
+        `id, title, abstract, status, created_at, submitted_at, finalized_at,
+         withdrawal_requested_at,
+         department_id, program, classification, affiliations,
+         session_preference, preferred_presentation_type,
+         research_type, research_stage, funding,
+         previously_presented, previous_format, presenter_previous_rd_count,
+         assigned_session, presentation_number,
+         submitter_id,
+         submitter:profiles!submissions_submitter_id_fkey(email, full_name),
+         submission_authors(
+           display_name, email, is_presenter, is_mentor, position,
+           department_id, affiliation, faculty_id, mentor_slot,
+           faculty:faculty_id(department_id)
+         )`
+      )
+      .order('created_at', { ascending: false }),
+    supabase.from('oral_review_selections').select('submission_id'),
+    supabase
+      .from('events')
+      .select('assignments_released_at')
+      .eq('is_active', true)
+      .maybeSingle(),
+  ])
 
   if (error) {
     return (
@@ -85,6 +96,8 @@ export default async function AdminAbstractsPage({
     previously_presented: boolean | null
     previous_format: string | null
     presenter_previous_rd_count: number | null
+    assigned_session: string | null
+    presentation_number: string | null
     submitter_id: string
     // PostgREST returns a single object for a scalar FK join, but the
     // Supabase JS types widen to array in some paths. Accept both and
@@ -114,6 +127,13 @@ export default async function AdminAbstractsPage({
   const depts = new Map<string, string>()
   for (const d of departments ?? []) depts.set(d.id, d.name)
 
+  const oralIds = new Set(
+    ((oralSelectionsRaw ?? []) as { submission_id: string }[]).map(
+      (r) => r.submission_id
+    )
+  )
+  const assignmentsReleased = !!eventRow?.assignments_released_at
+
   const resolveAuthorDeptName = (a: {
     department_id: string | null
     faculty: { department_id: string | null } | null
@@ -136,8 +156,16 @@ export default async function AdminAbstractsPage({
     const submitter = Array.isArray(r.submitter)
       ? r.submitter[0] ?? null
       : r.submitter ?? null
+    const assigned_format: 'Oral' | 'Poster' | null = assignmentsReleased
+      ? oralIds.has(r.id)
+        ? 'Oral'
+        : 'Poster'
+      : null
     return {
       id: r.id,
+      assigned_format,
+      assigned_session: r.assigned_session,
+      presentation_number: r.presentation_number,
       title: r.title ?? '',
       abstract: r.abstract ?? '',
       status: r.status,

@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { FileText, Gamepad2, HandHeart, Inbox, Leaf, Mic, ShieldCheck, TrendingUp, Users } from 'lucide-react'
+import { Calendar, FileText, Gamepad2, HandHeart, Inbox, Leaf, Mic, ShieldCheck, TrendingUp, Users } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/auth'
 
@@ -21,6 +21,7 @@ export default async function AdminHome() {
     { count: pendingCerts },
     { count: badgeOverrides },
     { count: oralSelections },
+    { count: scheduledCount },
     { count: pendingJudges },
     { count: eventVolunteers },
   ] = await Promise.all([
@@ -48,6 +49,11 @@ export default async function AdminHome() {
     supabase
       .from('oral_review_selections')
       .select('submission_id', { count: 'exact', head: true }),
+    supabase
+      .from('submissions')
+      .select('id', { count: 'exact', head: true })
+      .not('assigned_session', 'is', null)
+      .not('presentation_number', 'is', null),
     supabase
       .from('judge_registrations')
       .select('id', { count: 'exact', head: true })
@@ -96,6 +102,15 @@ export default async function AdminHome() {
           badge={oralSelections ?? undefined}
           hint="Curated list of candidates for the 32 oral slots. Pre-filters out poster preferences, no-prefs, undergrads, Research Staff, and prior oral presenters. Live counters show science-category mix and Early/Late capacity."
         />
+        {user?.isAdmin && (
+          <AdminCard
+            href="/admin/scheduling"
+            icon={<Calendar size={22} />}
+            title="Scheduling"
+            badge={scheduledCount ?? undefined}
+            hint="Assign session, time (derived), and presentation # to each abstract once oral/poster assignments are released. Admin-only. Release to presenters when the schedule is ready."
+          />
+        )}
         <AdminCard
           href="/admin/volunteers"
           icon={<HandHeart size={22} />}

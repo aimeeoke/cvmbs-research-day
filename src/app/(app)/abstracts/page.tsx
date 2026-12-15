@@ -58,7 +58,6 @@ export default async function AbstractsPage({
            faculty(full_name)
          )`
       )
-      .order('created_at', { ascending: false })
       .returns<SubmissionRow[]>(),
     supabase
       .from('events')
@@ -99,6 +98,17 @@ export default async function AbstractsPage({
           : 'Poster'
         : null
     return { ...base, assignedPresentationType }
+  })
+
+  rows.sort((a, b) => {
+    const la = presenterSortKey(a)
+    const lb = presenterSortKey(b)
+    if (!la && !lb) return 0
+    if (!la) return 1
+    if (!lb) return -1
+    const byLast = la.localeCompare(lb)
+    if (byLast !== 0) return byLast
+    return (a.presenterFirst ?? '').localeCompare(b.presenterFirst ?? '')
   })
 
   return (
@@ -186,6 +196,14 @@ function summarize(s: SubmissionRow, userId: string, userEmail: string | null) {
     isSubmitter: s.submitter_id === userId,
     withdrawalRequestedAt: s.withdrawal_requested_at,
   }
+}
+
+function presenterSortKey(r: AbstractRow): string {
+  if (r.presenterLast) return r.presenterLast.toLowerCase()
+  // Fall back to parsing the last token of whichever display name we have.
+  const display = r.presenterDisplay ?? r.presenterFirst ?? ''
+  const parts = display.trim().split(/\s+/).filter(Boolean)
+  return parts.length ? parts[parts.length - 1].toLowerCase() : ''
 }
 
 function flashMessage(flash: string | undefined): string | null {

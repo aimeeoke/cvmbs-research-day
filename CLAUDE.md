@@ -8,7 +8,68 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Dec 14, 2026 PM (full session summary)
+### ▶️ Resume HERE — Dec 15, 2026 (abstract portal polish + scheduling tool)
+
+Pushed to `main`, all Vercel-deployed. Session spanned three commits —
+start with `471f1f3`, end with `b1caac7`. Three shipped pieces:
+
+1. **Resizable columns on /abstracts** (commit `471f1f3`). Each header
+   now has a 6px drag handle on its right edge. Pointer-drag resizes
+   the column; widths persist to `localStorage` per browser under
+   `cvmbs-abstracts-column-widths`. "Reset column widths" link above
+   the table restores defaults. Table layout is `fixed` with explicit
+   per-column pixel widths in a `<colgroup>`; total table width = sum
+   of column widths (so on a big monitor the table sits left-aligned
+   rather than stretching). Mobile unchanged — same touch-scroll in
+   the `overflow-x-auto` container. Server-side data fetching stays in
+   `page.tsx`; the new `abstracts-table.tsx` is a client component that
+   receives pre-shaped rows. Aimee liked the reset button
+   specifically — worth keeping that affordance on future draggable UI.
+2. **Default sort by presenter last name on /abstracts** (commit
+   `04327a6`). Replaces `created_at desc`. Sort key is
+   `presenterLast?.toLowerCase()`; falls back to parsing the last
+   whitespace token of `presenterDisplay` or `presenterFirst` when
+   there's no profile-linked last name. Rows with no presenter name
+   set sort to the bottom. First name is the tiebreaker. Sort happens
+   in JS after mapping because Supabase can't order on nested
+   relation columns from the client query API.
+3. **Presentation scheduling tool** (commit `b1caac7`). New
+   `/admin/scheduling` route lets admin assign each submitted/finalized
+   abstract a session + presentation number. Time is derived from the
+   session string (not stored) via `timeForSession()` in
+   `src/lib/presentation-schedule.ts` — every talk in Session I shares
+   11:00 am – 1:00 pm regardless of room. Session dropdown options
+   depend on the abstract's oral/poster assignment: posters get
+   Undergraduate / Session I / Session II; orals get Session I–Boardroom,
+   Session I–Auditorium, Session II–Boardroom, Session II–Auditorium.
+   Pre-oral-release the dropdown is disabled and rows show "Not
+   assigned". Independent release gate (`events.schedule_released_at`,
+   parallel to `assignments_released_at`) controls whether presenters
+   see the session/time/number vs. "To be announced" on `/submit`
+   Presentation details. Half-filled rows stay as "To be announced"
+   per field even after release so admin can publish progressively.
+   Committee-review CSV picks up 4 new columns: Assigned format,
+   Assigned session, Assigned time (derived), Presentation #. Admin-
+   only — committee members don't get write access to the schedule
+   (the oral review happens with committee; the schedule itself is
+   admin). Saves on blur inline per row with Loader/Check indicators.
+   Migration `2026-12-15_presentation_schedule.sql` was applied in
+   Supabase during this session.
+
+Next on resume: scheduling needs ~half the abstracts' presentation
+numbers filled in. Two release approaches available: (1) release now
+and fill in live (each save auto-reveals to that presenter via
+`revalidatePath('/submit')`), or (2) wait until full rows are populated
+then release once. Aimee leaning toward option 2 but either works.
+
+Also still in the deferred pile from Dec 14 PM:
+`tasks/mentor-access-handoff-2026-12-14.md` items (picker-mode email
+stamping, pre-event audit, admin mentor dashboard, external-mentor
+`allow_review_access` flag).
+
+---
+
+### Previous resume — Dec 14, 2026 PM (full session summary)
 
 Pushed to `main`, all Vercel-deployed. Session spanned four commits —
 start with `3fcb240`, end with the portal cleanup. Six shipped pieces:
@@ -777,6 +838,7 @@ Applied here for Green Labs certification PDFs.
 28. `supabase/migrations/2026-12-14_mentor_access_data_cleanup.sql` — Dec 14, 2026 — added 6 missing CVMBS faculty + null-email mentor-row email backfill
 29. `supabase/migrations/2026-12-14_mentor_email_corrections.sql` — Dec 14, 2026 — corrected 5 faculty emails that were wrong in the roster (McCosh, Hall, Rezende, Bleedorn, Boland)
 30. `supabase/migrations/2026-12-14_assignments_released.sql` — Dec 14, 2026 — events.assignments_released_at flag + RLS SELECT policy so presenters can read their own oral_review_selections row after release
+31. `supabase/migrations/2026-12-15_presentation_schedule.sql` — Dec 15, 2026 — submissions.assigned_session + submissions.presentation_number + events.schedule_released_at (backs the /admin/scheduling tool; time derived from session in app code, not stored)
 
 ### Deploy
 - [x] **Sep 28, 2026 — Vercel cutover done.** `researchday.vercel.app`

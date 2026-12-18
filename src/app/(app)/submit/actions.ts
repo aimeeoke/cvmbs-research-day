@@ -315,13 +315,21 @@ async function persistSubmission(
   if (updErr) throw new Error(updErr.message)
 
   // Author rows: mentors + presenters can edit the author list through
-  // the finalize deadline. Safety net against the Dec 14 PM wipe bug:
-  // if the incoming authors list serializes to empty but the DB has
-  // rows, treat it as "no author change" and skip the wipe. A legitimate
-  // save never comes through as all-empty (presenter + at least one
-  // mentor are required to submit). Covers accidental form-state
-  // clears, stale clients posting, and the "keystroke clears identity
-  // then empty save" pattern.
+  // the finalize deadline. Two layered safety nets guard the DELETE+INSERT:
+  //
+  //   1. Empty-list skip (Dec 14 fix) — if the incoming list serializes to
+  //      empty but the DB has rows, treat it as "no author change" and skip
+  //      the wipe.
+  //   2. Missing-presenter abort (Dec 18 fix) — if the incoming list is
+  //      non-empty but is missing a presenter row while the DB has one,
+  //      something went wrong in deserialize/serialize (stale form, RLS
+  //      hiding rows, slot-resolution dropping rows) and the save would
+  //      silently wipe real author data. Abort with a clear error instead.
+  //
+  // Dec 18 also fixed the underlying RLS that was hiding author rows from
+  // non-admin viewers on finalized/withdrawn submissions — see migration
+  // 2026-12-18_submission_authors_select_rls_fix.sql. The missing-presenter
+  // safety net stays in place as defense-in-depth.
   const validAuthors = input.authors
     .filter((a) => a.profile_id || a.faculty_id || (a.display_name && a.display_name.trim()))
     .map((a, i) => ({
@@ -338,15 +346,27 @@ async function persistSubmission(
       mentor_slot: a.is_mentor ? a.mentor_slot ?? null : null,
     }))
 
+  const { data: existingAuthors } = await supabase
+    .from('submission_authors')
+    .select('id, is_presenter, is_mentor')
+    .eq('submission_id', submissionId)
+
+  const existingCount = existingAuthors?.length ?? 0
+  const existingHasPresenter = !!existingAuthors?.some((a) => a.is_presenter)
+
   if (validAuthors.length === 0) {
-    const { count } = await supabase
-      .from('submission_authors')
-      .select('id', { count: 'exact', head: true })
-      .eq('submission_id', submissionId)
-    if ((count ?? 0) > 0) {
+    if (existingCount > 0) {
       // Silent skip — the submission's title/abstract/etc. are already
       // persisted; we just don't blow away the author rows.
       return
+    }
+  } else {
+    const incomingHasPresenter = validAuthors.some((a) => a.is_presenter)
+    if (existingHasPresenter && !incomingHasPresenter) {
+      throw new Error(
+        'Save aborted: the form is out of sync with the database — the presenter row is missing from the save, but the database has one. ' +
+          'Reload this page and try again. If the problem persists, contact the Research Day admin.'
+      )
     }
   }
 

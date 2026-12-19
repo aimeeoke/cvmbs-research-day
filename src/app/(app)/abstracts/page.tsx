@@ -2,6 +2,10 @@ import { redirect } from 'next/navigation'
 import { CheckCircle2, FileText } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/auth'
+import {
+  effectiveUserHasAccess,
+  getFacultyIdForUser,
+} from '@/lib/impersonation'
 import type { SubmissionStatus } from '@/lib/types/database'
 import { NewSubmissionButton } from './new-submission-button'
 import { AbstractsTable, type AbstractRow } from './abstracts-table'
@@ -20,6 +24,10 @@ type AuthorRow = {
   profiles: { first_name: string | null; last_name: string | null; full_name: string | null } | null
   faculty: { full_name: string | null } | null
 }
+
+// Narrower view of each author for the access check. RLS runs as the real
+// admin (sees all), so when impersonating we simulate the target user's
+// visibility in JS using the five RLS paths.
 
 type SubmissionRow = {
   id: string
@@ -89,7 +97,25 @@ export default async function AbstractsPage({
     )
   }
 
-  const rows: AbstractRow[] = (submissions ?? []).map((s) => {
+  // When impersonating, filter the admin's all-access view down to what the
+  // target user would see. Non-impersonating admins keep seeing everything
+  // via /admin/abstracts; the regular /abstracts portal is scoped to "your"
+  // abstracts, which for admin means all because of RLS.
+  const impersonating = !!user.impersonator
+  const userFacultyId = impersonating ? await getFacultyIdForUser(user.id) : null
+  const visibleSubmissions = impersonating
+    ? (submissions ?? []).filter((s) =>
+        effectiveUserHasAccess({
+          submitterId: s.submitter_id,
+          authors: s.submission_authors ?? [],
+          userId: user.id,
+          userEmail: user.email,
+          userFacultyId,
+        })
+      )
+    : (submissions ?? [])
+
+  const rows: AbstractRow[] = visibleSubmissions.map((s) => {
     const base = summarize(s, user.id, user.email)
     const assignedPresentationType: 'Oral' | 'Poster' | null =
       assignmentsReleased

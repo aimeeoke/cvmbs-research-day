@@ -1,6 +1,10 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/auth'
+import {
+  effectiveUserHasAccess,
+  getFacultyIdForUser,
+} from '@/lib/impersonation'
 import { authorIdentityKey, nameMatchKey } from '@/lib/name-match'
 import type {
   AuthorInput,
@@ -88,6 +92,47 @@ export default async function SubmitPage({
         </div>
       </div>
     )
+  }
+
+  // Impersonation: admin's RLS sees every submission, so we re-check in JS
+  // whether the target user would have had access. Matches what the real user
+  // would see if they visited this URL. Admin can still reach every abstract
+  // via /admin/abstracts/[id] — this only affects the /submit path.
+  const impersonating = !!user.impersonator
+  if (impersonating) {
+    const userFacultyId = await getFacultyIdForUser(user.id)
+    const canAccess = effectiveUserHasAccess({
+      submitterId: submission.submitter_id,
+      authors:
+        (
+          (submission as {
+            submission_authors?: Array<{
+              profile_id: string | null
+              email: string | null
+              faculty_id: string | null
+            }>
+          }).submission_authors ?? []
+        ),
+      userId: user.id,
+      userEmail: user.email,
+      userFacultyId,
+    })
+    if (!canAccess) {
+      return (
+        <div className="max-w-2xl mx-auto p-6">
+          <div className="bg-amber-50 border border-amber-200 rounded-md p-4">
+            <p className="text-amber-900 font-medium">
+              This user can&apos;t see this abstract.
+            </p>
+            <p className="text-sm text-amber-800 mt-1">
+              You&apos;re viewing as a different user and they don&apos;t have an
+              access path to this submission. Stop impersonation from the banner
+              above to reopen it as yourself.
+            </p>
+          </div>
+        </div>
+      )
+    }
   }
 
   const facultyOptions: FacultyOption[] = (facultyRows ?? []).map((f) => {

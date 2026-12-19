@@ -1,8 +1,8 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { CheckCircle2, Loader2, Lock, Save, Send } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Loader2, Lock, RefreshCw, Save, Send } from 'lucide-react'
 import type {
   PreferredPresentationType,
   SessionPreference,
@@ -45,6 +45,11 @@ type Props = {
   submissionId: string
   status: SubmissionStatus
   initial: SubmissionInput
+  /** Server snapshot of submissions.updated_at at page load. Passed back on
+   *  every save so the server can detect "someone else edited this since you
+   *  opened the form" and refuse to silently overwrite them. See the concurrency
+   *  modal + sessionStorage stash logic below. */
+  initialUpdatedAt: string
   departments: Department[]
   facultyOptions: FacultyOption[]
   editingLocked: boolean
@@ -597,6 +602,35 @@ export function SubmitForm(props: Props) {
   const [isPending, startTransition] = useTransition()
   const [banner, setBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
 
+  // Concurrency check — serverUpdatedAt is the snapshot we compare against on
+  // save. Updated after every successful save so chained saves don't falsely
+  // trigger the stale modal.
+  const [serverUpdatedAt, setServerUpdatedAt] = useState(props.initialUpdatedAt)
+  const [staleModalOpen, setStaleModalOpen] = useState(false)
+  // Set on mount if a prior session stashed in-flight edits here before a
+  // conflict-forced reload. The banner lets the user restore or discard.
+  const [stashedState, setStashedState] = useState<FormState | null>(null)
+
+  const stashKey = `cvmbs-submit-stash-${props.submissionId}`
+
+  // Sync in-browser sessionStorage into React state after hydration. This is
+  // intrinsically client-only — reading in a render body or lazy initializer
+  // would either break SSR or cause a hydration mismatch. The setState-in-effect
+  // rule doesn't have a cleaner alternative for one-shot external-storage reads,
+  // so it's suppressed with intent documented below.
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(stashKey)
+      if (!raw) return
+      const parsed = JSON.parse(raw) as FormState
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot sync from sessionStorage, no server-safe alternative
+      setStashedState(parsed)
+    } catch {
+      // Corrupt stash — drop it rather than crash the page.
+      window.sessionStorage.removeItem(stashKey)
+    }
+  }, [stashKey])
+
   // Admins can edit any submission regardless of status; only the submitter
   // view honors the finalize deadline + finalized/withdrawn lock.
   const disabled = props.adminView
@@ -648,14 +682,23 @@ export function SubmitForm(props: Props) {
   })
 
   const run = (
-    fn: (id: string, input: SubmissionInput) => Promise<{ ok: true }>,
+    fn: (
+      id: string,
+      input: SubmissionInput,
+      clientUpdatedAt: string
+    ) => Promise<{ ok: true; updatedAt: string }>,
     nextStatus: SubmissionStatus,
     successText: string,
     flash: 'saved' | 'submitted' | 'finalized' | null
   ) => {
     startTransition(async () => {
       try {
-        await fn(props.submissionId, toSubmissionInput(state))
+        const result = await fn(
+          props.submissionId,
+          toSubmissionInput(state),
+          serverUpdatedAt
+        )
+        setServerUpdatedAt(result.updatedAt)
         setStatus(nextStatus)
         // Submitters bounce back to the portal so the status pill is the
         // feedback ("Draft saved" / "Submitted") — much higher confidence
@@ -672,6 +715,20 @@ export function SubmitForm(props: Props) {
         // actually navigate. Otherwise the error banner would briefly show
         // "NEXT_REDIRECT" before the redirect completes.
         if (isNextRedirectError(e)) throw e
+        // Stale snapshot — another editor saved between page load and this
+        // save. Stash the user's in-flight form state so the forced reload
+        // doesn't lose their keystrokes; a restore banner on the reloaded
+        // page lets them merge their edits back in on top of the fresh data.
+        if (e instanceof Error && e.message.startsWith('SUBMISSION_STALE')) {
+          try {
+            window.sessionStorage.setItem(stashKey, JSON.stringify(state))
+          } catch {
+            // Storage full / blocked — the modal still opens; the user just
+            // won't have an auto-restore offer after reload.
+          }
+          setStaleModalOpen(true)
+          return
+        }
         setBanner({
           tone: 'error',
           text: e instanceof Error ? e.message : 'Something went wrong. Try again?',
@@ -719,8 +776,34 @@ export function SubmitForm(props: Props) {
   const bylineSuggestion = computeSuggestedByline(state, props.facultyOptions)
   const authorRows = computeAuthorRows(state, props.facultyOptions)
 
+  const onRestoreStash = () => {
+    if (!stashedState) return
+    setState(stashedState)
+    try {
+      window.sessionStorage.removeItem(stashKey)
+    } catch {
+      // Ignore — the banner will disappear from state either way.
+    }
+    setStashedState(null)
+    setBanner({
+      tone: 'success',
+      text:
+        'Your unsaved changes have been restored. Review them, then Save draft to try again.',
+    })
+  }
+
+  const onDiscardStash = () => {
+    try {
+      window.sessionStorage.removeItem(stashKey)
+    } catch {
+      // Ignore — the banner disappears from state either way.
+    }
+    setStashedState(null)
+  }
+
   return (
     <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-6">
+      {staleModalOpen && <StaleConflictModal />}
       {props.adminView ? (
         <AdminViewHeader status={status} />
       ) : (
@@ -730,6 +813,33 @@ export function SubmitForm(props: Props) {
           submissionClosesAt={props.submissionClosesAt}
           editingLocked={props.editingLocked}
         />
+      )}
+
+      {stashedState && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <strong>Unsaved changes from a conflict.</strong>{' '}
+            Someone else saved this abstract while you were editing. Your
+            previous edits are stashed locally — restore them to merge on top
+            of the fresh data, or discard them.
+          </div>
+          <div className="flex gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onRestoreStash}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700"
+            >
+              Restore my changes
+            </button>
+            <button
+              type="button"
+              onClick={onDiscardStash}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-400 bg-white text-xs font-medium text-amber-900 hover:bg-amber-100"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
       )}
 
       {!props.adminView && !props.isSubmitter && !disabled && (
@@ -1195,6 +1305,59 @@ export function SubmitForm(props: Props) {
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+function StaleConflictModal() {
+  // Blocking overlay — the only affordance is Reload. Backdrop clicks are
+  // intentionally inert so a stray click can't dismiss the conflict warning
+  // and leave the user editing stale data.
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="stale-modal-title"
+    >
+      <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 space-y-4">
+        <div className="flex items-start gap-3">
+          <AlertTriangle
+            size={24}
+            className="text-amber-600 shrink-0 mt-0.5"
+            aria-hidden
+          />
+          <div>
+            <h2
+              id="stale-modal-title"
+              className="text-lg font-bold text-gray-900"
+            >
+              This abstract was edited by someone else
+            </h2>
+            <p className="mt-2 text-sm text-gray-700">
+              Another person saved changes to this abstract while you had it
+              open. To avoid overwriting their edits, you need to reload and
+              see the latest version.
+            </p>
+            <p className="mt-2 text-sm text-gray-700">
+              <strong>Your unsaved edits have been saved locally.</strong>{' '}
+              After the page reloads, you&apos;ll see a yellow banner at the
+              top with a <em>Restore my changes</em> button so you can merge
+              them back in.
+            </p>
+          </div>
+        </div>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#1E4D2B] text-white text-sm font-semibold hover:bg-[#163d22]"
+          >
+            <RefreshCw size={16} />
+            Reload now
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

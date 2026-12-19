@@ -141,8 +141,9 @@ export async function createDraftSubmission(
 async function persistSubmission(
   submissionId: string,
   input: SubmissionInput,
-  nextStatus: SubmissionStatus | null
-) {
+  nextStatus: SubmissionStatus | null,
+  clientUpdatedAt: string
+): Promise<string> {
   const { supabase, user } = await requireUser()
 
   // Load the submission for status invariants. Access is enforced by RLS —
@@ -307,12 +308,31 @@ async function persistSubmission(
     if (!current.status || current.status === 'draft') patch.submitted_at = now
   }
 
-  const { error: updErr } = await supabase
+  // Optimistic concurrency check. The `updated_at` eq-filter turns the write
+  // into a compare-and-swap at the DB level — if another editor saved between
+  // this user opening the form and hitting save, zero rows match and `data` is
+  // null. Trigger `trg_submissions_updated_at` auto-advances `updated_at` on
+  // every UPDATE, so the returned timestamp is the fresh snapshot the client
+  // tracks for its next save.
+  const { data: updatedRow, error: updErr } = await supabase
     .from('submissions')
     .update(patch)
     .eq('id', submissionId)
+    .eq('updated_at', clientUpdatedAt)
+    .select('updated_at')
+    .maybeSingle()
 
   if (updErr) throw new Error(updErr.message)
+  // SUBMISSION_STALE: prefix is a sentinel — the client (submit-form.tsx)
+  // detects it via startsWith(), stashes the user's in-flight form state in
+  // sessionStorage, and forces a reload. The rest of the message is fallback
+  // copy for the unlikely path where the client doesn't recognize it.
+  if (!updatedRow) {
+    throw new Error(
+      'SUBMISSION_STALE: this abstract was edited by someone else while you had it open. Reload to see the latest version.'
+    )
+  }
+  const nextUpdatedAt = updatedRow.updated_at as string
 
   // Author rows: mentors + presenters can edit the author list through
   // the finalize deadline. Two layered safety nets guard the DELETE+INSERT:
@@ -357,8 +377,9 @@ async function persistSubmission(
   if (validAuthors.length === 0) {
     if (existingCount > 0) {
       // Silent skip — the submission's title/abstract/etc. are already
-      // persisted; we just don't blow away the author rows.
-      return
+      // persisted (updated_at already advanced above); we just don't blow
+      // away the author rows.
+      return nextUpdatedAt
     }
   } else {
     const incomingHasPresenter = validAuthors.some((a) => a.is_presenter)
@@ -383,27 +404,41 @@ async function persistSubmission(
       .insert(validAuthors)
     if (insErr) throw new Error(insErr.message)
   }
+
+  return nextUpdatedAt
 }
 
-export async function saveDraft(submissionId: string, input: SubmissionInput) {
-  await persistSubmission(submissionId, input, null)
+export async function saveDraft(
+  submissionId: string,
+  input: SubmissionInput,
+  clientUpdatedAt: string
+) {
+  const updatedAt = await persistSubmission(submissionId, input, null, clientUpdatedAt)
   revalidatePath('/abstracts')
   revalidatePath(`/submit`)
-  return { ok: true as const }
+  return { ok: true as const, updatedAt }
 }
 
-export async function submitDraft(submissionId: string, input: SubmissionInput) {
-  await persistSubmission(submissionId, input, 'submitted')
+export async function submitDraft(
+  submissionId: string,
+  input: SubmissionInput,
+  clientUpdatedAt: string
+) {
+  const updatedAt = await persistSubmission(submissionId, input, 'submitted', clientUpdatedAt)
   revalidatePath('/abstracts')
   revalidatePath(`/submit`)
-  return { ok: true as const }
+  return { ok: true as const, updatedAt }
 }
 
-export async function finalizeSubmission(submissionId: string, input: SubmissionInput) {
-  await persistSubmission(submissionId, input, 'finalized')
+export async function finalizeSubmission(
+  submissionId: string,
+  input: SubmissionInput,
+  clientUpdatedAt: string
+) {
+  const updatedAt = await persistSubmission(submissionId, input, 'finalized', clientUpdatedAt)
   revalidatePath('/abstracts')
   revalidatePath(`/submit`)
-  return { ok: true as const }
+  return { ok: true as const, updatedAt }
 }
 
 // -------- Green Labs Ambassador cert --------

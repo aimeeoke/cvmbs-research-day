@@ -188,6 +188,7 @@ export default async function AdminAbstractDetail({
         submissionId={submission.id}
         status={submission.status as SubmissionStatus}
         initial={initial}
+        initialUpdatedAt={submission.updated_at as string}
         departments={(departments ?? []).map((d) => ({
           id: d.id,
           name: d.name,

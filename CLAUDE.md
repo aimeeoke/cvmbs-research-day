@@ -8,7 +8,100 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Dec 18, 2026 (author-wipe root cause + impersonation + mentor data cleanup)
+### ▶️ Resume HERE — Dec 19, 2026 (concurrency: hard-block stale saves + sessionStorage stash)
+
+Session solved **Problem 3** from the Dec 18 resume marker — the
+`/submit` last-save-wins race between admin + mentor (or two mentors)
+editing the same abstract. Code is in the working tree, two-tab manual
+test confirmed end-to-end working. **Not committed yet**.
+
+**UX decisions locked at start of session:**
+- **1B** — All three save paths (`saveDraft` / `submitDraft` /
+  `finalizeSubmission`) enforce the check, not just finalize. The
+  common collision is admin + mentor on drafts, so finalize-only would
+  miss the real risk.
+- **2C** — Blocking modal + sessionStorage stash. Modal has only a
+  "Reload now" button (no backdrop-dismiss). Before reload the user's
+  in-flight `FormState` is stashed so keystrokes aren't lost; a yellow
+  banner on the reloaded page offers "Restore my changes" or
+  "Discard".
+- **3A** — No proactive "someone else is viewing" indicator.
+  Reactive-only is right for the volume (~100 abstracts/year, review
+  concentrated in a few weeks).
+
+**Server mechanic (`src/app/(app)/submit/actions.ts`):**
+The compare-and-swap lives on the UPDATE itself:
+```
+.from('submissions')
+.update(patch)
+.eq('id', submissionId)
+.eq('updated_at', clientUpdatedAt)
+.select('updated_at')
+.maybeSingle()
+```
+Zero rows match → `.maybeSingle()` returns `null` → throw
+`new Error('SUBMISSION_STALE: ...')`. The `SUBMISSION_STALE:` prefix
+is a sentinel the client detects via `startsWith()`. **Cannot export
+the sentinel as a const** from `actions.ts` — `'use server'` files
+reject non-async exports and silently break the whole module (every
+import of `createDraftSubmission` from `/abstracts/actions.ts` fails
+with "The module has no exports at all"). The literal is inlined in
+the throw instead. No DB migration needed — the existing
+`trg_submissions_updated_at` trigger auto-advances `updated_at` on
+every submission UPDATE, so the returned timestamp is the fresh
+snapshot the client tracks for its next save.
+
+All three wrapper actions now take a third `clientUpdatedAt: string`
+arg and return `{ ok: true, updatedAt }`.
+
+**Client mechanic (`src/app/(app)/submit/submit-form.tsx`):**
+- New `initialUpdatedAt: string` prop, held in state as
+  `serverUpdatedAt` and refreshed from every successful save response.
+- Stash key: `cvmbs-submit-stash-${submissionId}` in sessionStorage.
+  Written just before opening the blocking modal.
+- `StaleConflictModal`: full-screen overlay, no backdrop-dismiss,
+  single "Reload now" button calling `window.location.reload()`.
+- `useEffect` on mount reads the stash; if present, a yellow banner
+  renders above the save-status banner. "Restore my changes" sets form
+  state to the stashed `FormState` (losing the server's new values
+  for those fields, which is the explicit user choice); "Discard"
+  wipes the stash and keeps fresh server state.
+- The `setStashedState` call in the mount effect has an
+  `eslint-disable-next-line react-hooks/set-state-in-effect` with
+  justification — reading browser-only sessionStorage after hydration
+  has no cleaner idiomatic alternative here.
+
+**Files touched (not yet committed):**
+- `src/app/(app)/submit/actions.ts` — new `clientUpdatedAt` param on
+  `persistSubmission` and all three wrappers; eq-filter + maybeSingle
+  on UPDATE; returns `{ ok, updatedAt }`. The empty-authors silent-
+  skip path also returns the fresh `nextUpdatedAt` (submission row
+  was already updated above).
+- `src/app/(app)/submit/submit-form.tsx` — `initialUpdatedAt` prop,
+  `serverUpdatedAt` / `staleModalOpen` / `stashedState` state,
+  stash/restore handlers, `StaleConflictModal` component, yellow
+  restore banner at top of the form.
+- `src/app/(app)/submit/page.tsx` — passes `initialUpdatedAt`.
+- `src/app/(app)/admin/abstracts/[id]/page.tsx` — passes
+  `initialUpdatedAt`.
+
+**Still to deploy:**
+- Commit the four files above and push to Vercel.
+- Dec 18 deploy items (check Supabase if not yet run):
+  `2026-12-18_submission_authors_select_rls_fix.sql`,
+  `2026-12-18_load_mentor_names_and_roles.sql`, push of commits
+  `a4f5bd6` + `e78c8c1`.
+
+**Open follow-ups:**
+- Pre-existing `Date.now()` lint errors in `page.tsx:149` and
+  `submit-form.tsx` (inside `StatusHeader`'s `pastSubmissionClose`
+  check) surface as React 19 purity violations. Not introduced here,
+  not fixed here. Wrap in `useMemo` or move to a server-side
+  computed prop when touched next.
+
+---
+
+### Previous resume — Dec 18, 2026 (author-wipe root cause + impersonation + mentor data cleanup)
 
 Session spanned six commits — start with `8322bdc`, end with `e78c8c1`.
 First four pushed to `main` mid-session; last two (`a4f5bd6`,
@@ -116,23 +209,7 @@ Six shipped pieces:
   scoping. If Aimee ever wants the admin console to also simulate the
   target user's view, flip that.
 
-**Next on resume — Problem 3 (concurrency):** The /submit form sends
-the WHOLE form payload on every save, and `persistSubmission` has no
-`updated_at` concurrency check. So if two people (admin + mentor, or
-two mentors) are editing the same abstract, last-save-wins silently
-overwrites the other's edits. Aimee is leaning toward **"hard block
-if stale, make them reload"** (Google-Docs style). Not started yet.
-UX details to decide on resume:
-- Where does the staleness check live? Server action compares
-  incoming `updated_at` snapshot vs current DB — return a specific
-  error code if different.
-- Client behavior on stale: toast + force reload? Or inline diff
-  panel? (Aimee leaned toward "force reload, keep it simple.")
-- Should all three save paths (saveDraft / submitDraft / finalize)
-  enforce the check, or just finalize?
-- Do we also want a soft "someone else edited this" notification
-  when the user opens a form someone else is currently viewing? Out
-  of scope for now unless Aimee asks.
+**Problem 3 (concurrency) was solved in the Dec 19 session above.**
 
 ---
 

@@ -8,7 +8,135 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Dec 15, 2026 (abstract portal polish + scheduling tool)
+### ▶️ Resume HERE — Dec 18, 2026 (author-wipe root cause + impersonation + mentor data cleanup)
+
+Session spanned six commits — start with `8322bdc`, end with `e78c8c1`.
+First four pushed to `main` mid-session; last two (`a4f5bd6`,
+`e78c8c1`) still unpushed at session end. Two migrations ready to run
+in Supabase.
+
+**The user-reported symptom:** mentors and presenters saw missing
+*author* fields (presenter name/email, Mentor 1/2/3, coauthors) on
+`/submit`, while everything on the `submissions` table proper (title,
+abstract, funding, dept, classification, etc.) persisted normally.
+When mentors re-typed their own name to "fix" the blank slot and saved,
+the admin later saw whole author rows wiped.
+
+The clean pattern — only `submission_authors` fields vanishing — was
+the smoking gun.
+
+**Root cause (commit `8322bdc`):** the policy shipped in
+`2026-09-30_committee_role.sql` on `submission_authors` was `FOR ALL`,
+so its `USING` clause gated SELECT too. The clause required
+`admin OR submission.status IN ('draft','submitted')`. Non-admins
+opening any finalized or withdrawn abstract got zero author rows back
+from PostgREST — silently. The parent submission still rendered
+because `submissions_access_read` doesn't gate on status. Compounded
+by `persistSubmission`'s DELETE+INSERT wiping the real author rows
+when a mentor "fixed" the empty form and saved: the Dec 14 safety net
+only skipped the wipe when the incoming list was fully empty, not
+when it was a subset of what's in the DB.
+
+Six shipped pieces:
+
+1. **RLS fix on `submission_authors`** (`8322bdc`). Migration
+   `2026-12-18_submission_authors_select_rls_fix.sql` drops the
+   `FOR ALL` policy and replaces it with:
+   - `FOR SELECT` gated only by `current_user_can_access_submission`
+     (matches `submissions_access_read` semantics — if you can read
+     the submission, you can read its authors).
+   - Separate `FOR INSERT/UPDATE/DELETE` policies that keep the
+     status restriction so non-admins still can't write to
+     finalized/withdrawn rows.
+2. **Hardened wipe safety net in `persistSubmission`** (`8322bdc`).
+   Second guard added below the existing empty-list skip: if the
+   incoming list is non-empty but is missing the presenter row while
+   the DB has one, abort with a clear error. Defense-in-depth —
+   should rarely fire once the RLS fix is live, but catches stale
+   forms and future deserialize/serialize regressions.
+3. **Impersonation picker + sticky banner** (`835dab9`). Admin-only
+   "View as" dropdown in the top-right of the app layout. Cookie
+   `cvmbs_impersonate_uid` (HttpOnly, 8h) swaps the user returned by
+   `getCurrentUser()` so UI gates (isAdmin / hasAdminAccess / locked
+   form fields / "my role" badges) respect the impersonated identity.
+   **Writes still execute as the real admin's RLS identity** — the
+   amber banner warns about this. Non-admin cookie forgery has no
+   effect: the admin check runs on every `getCurrentUser()` call.
+   Files: `src/lib/impersonation.ts`, `src/lib/auth.ts` (rewritten to
+   honor cookie), `src/app/api/dev-tools/impersonate/route.ts`,
+   `src/app/api/dev-tools/users/route.ts`,
+   `src/components/impersonation-banner.tsx`,
+   `src/components/role-switcher.tsx`, wired into
+   `src/app/(app)/layout.tsx`.
+4. **Picker enriched with relational tags** (`e9f0a17`). "Mentor"
+   isn't a stored role in `user_roles` — mentor-ness is relational
+   via `submission_authors.is_mentor`. The picker was only showing
+   stored roles, so actual mentors looked identical to random
+   accounts and typing "mentor" matched nothing. `/api/dev-tools/users`
+   now derives `presenter` / `mentor` / `submitter` tags from
+   `submission_authors` + `submissions` and merges them with stored
+   `user_roles`. Faculty-linked mentors (common case) resolve through
+   `faculty.profile_id` → their profile gets the `mentor` tag even
+   though the author row carries only `faculty_id`.
+5. **Mentor name backfill + `mentor` role grant** (`a4f5bd6`). Aimee
+   curated `docs/ResearchDay_mentors.xlsx` with 115 mentor names +
+   emails + UIDs (where known). New loader `scripts/load-mentor-
+   profiles.mjs` reads the xlsx (uses a small inline xlsx-as-zip
+   parser — no npm deps) and emits
+   `2026-12-18_load_mentor_names_and_roles.sql`:
+   - UPDATE profiles SET first_name/last_name/full_name/email for 92
+     signed-up mentors keyed by id.
+   - INSERT user_roles (uid, 'mentor') ON CONFLICT DO NOTHING.
+   Idempotent — safe to re-run. 23 mentors haven't signed up yet; the
+   script summarizes them. Re-run `node scripts/load-mentor-profiles
+   .mjs` after each one signs up and the xlsx is updated.
+6. **Impersonation scopes the admin view to target's access**
+   (`e78c8c1`). Previously, impersonating a mentor still showed every
+   abstract on `/abstracts` because RLS runs as the real admin → sees
+   all. New helper `effectiveUserHasAccess()` in
+   `src/lib/impersonation.ts` mirrors the four non-admin RLS paths
+   (submitter / profile_id author / email author / faculty-linked
+   mentor). `/abstracts` filters the admin's all-access result
+   through this helper when impersonating. `/submit?id=X` for an
+   abstract the target can't access shows an amber "this user can't
+   see this abstract" screen. `/admin/abstracts/[id]` intentionally
+   bypasses — admin can always reach any abstract from the console.
+
+**Still to deploy:**
+- Run `2026-12-18_submission_authors_select_rls_fix.sql` in Supabase
+  (CRITICAL — the "missing data" bug persists on prod until this runs).
+- Run `2026-12-18_load_mentor_names_and_roles.sql` in Supabase.
+- `git push` to send `a4f5bd6` + `e78c8c1` to Vercel.
+
+**Open follow-ups:**
+- 23 mentors still need to sign up. Once any of them does and Aimee
+  adds their UID to `ResearchDay_mentors.xlsx`, `node scripts/load-
+  mentor-profiles.mjs` regenerates the migration with the new row.
+- `/admin/abstracts/[id]` intentionally bypasses impersonation
+  scoping. If Aimee ever wants the admin console to also simulate the
+  target user's view, flip that.
+
+**Next on resume — Problem 3 (concurrency):** The /submit form sends
+the WHOLE form payload on every save, and `persistSubmission` has no
+`updated_at` concurrency check. So if two people (admin + mentor, or
+two mentors) are editing the same abstract, last-save-wins silently
+overwrites the other's edits. Aimee is leaning toward **"hard block
+if stale, make them reload"** (Google-Docs style). Not started yet.
+UX details to decide on resume:
+- Where does the staleness check live? Server action compares
+  incoming `updated_at` snapshot vs current DB — return a specific
+  error code if different.
+- Client behavior on stale: toast + force reload? Or inline diff
+  panel? (Aimee leaned toward "force reload, keep it simple.")
+- Should all three save paths (saveDraft / submitDraft / finalize)
+  enforce the check, or just finalize?
+- Do we also want a soft "someone else edited this" notification
+  when the user opens a form someone else is currently viewing? Out
+  of scope for now unless Aimee asks.
+
+---
+
+### Previous resume — Dec 15, 2026 (abstract portal polish + scheduling tool)
 
 Pushed to `main`, all Vercel-deployed. Session spanned three commits —
 start with `471f1f3`, end with `b1caac7`. Three shipped pieces:
@@ -839,6 +967,8 @@ Applied here for Green Labs certification PDFs.
 29. `supabase/migrations/2026-12-14_mentor_email_corrections.sql` — Dec 14, 2026 — corrected 5 faculty emails that were wrong in the roster (McCosh, Hall, Rezende, Bleedorn, Boland)
 30. `supabase/migrations/2026-12-14_assignments_released.sql` — Dec 14, 2026 — events.assignments_released_at flag + RLS SELECT policy so presenters can read their own oral_review_selections row after release
 31. `supabase/migrations/2026-12-15_presentation_schedule.sql` — Dec 15, 2026 — submissions.assigned_session + submissions.presentation_number + events.schedule_released_at (backs the /admin/scheduling tool; time derived from session in app code, not stored)
+32. `supabase/migrations/2026-12-18_submission_authors_select_rls_fix.sql` — Dec 18, 2026 — splits the FOR ALL policy into FOR SELECT (unrestricted via access-helper) + separate write policies that keep the status gate. Fixes author rows silently disappearing for non-admins on finalized/withdrawn abstracts.
+33. `supabase/migrations/2026-12-18_load_mentor_names_and_roles.sql` — Dec 18, 2026 — backfills first_name/last_name/full_name/email on 92 signed-up mentor profiles + grants the 'mentor' role in user_roles. Generated by `scripts/load-mentor-profiles.mjs` from `docs/ResearchDay_mentors.xlsx`.
 
 ### Deploy
 - [x] **Sep 28, 2026 — Vercel cutover done.** `researchday.vercel.app`

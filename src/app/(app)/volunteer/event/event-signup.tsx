@@ -22,6 +22,7 @@ export type EventRole = {
   time_label: string
   description: string
   min_count: number
+  backup_count: number
   slots: Slot[]
   myIndex: number // -1 if not signed up
 }
@@ -108,7 +109,7 @@ function RoleCard({
             {totalFilled} / {totalSlots} filled
           </div>
           <div className="text-gray-500">
-            {role.min_count} primary + {role.min_count} backup
+            {role.min_count} primary + {role.backup_count} backup
           </div>
         </div>
       </div>

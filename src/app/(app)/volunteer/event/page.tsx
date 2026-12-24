@@ -23,11 +23,12 @@ const PHASE_LABELS: Record<Phase, { title: string; blurb: string }> = {
   },
   saturday_morning: {
     title: 'Saturday morning',
-    blurb: 'Check-in tables, poster hanging, Session I moderators, morning sticker table.',
+    blurb: 'Check-in tables, poster hanging, Session I moderators, morning swag table.',
   },
   saturday_afternoon: {
     title: 'Saturday afternoon',
-    blurb: 'Session II moderators and post-session poster takedown.',
+    blurb:
+      'Session II moderators, post-session poster takedown, and reception setup.',
   },
   saturday_evening: {
     title: 'Saturday evening',
@@ -66,7 +67,9 @@ export default async function EventVolunteerPage() {
   const [{ data: rolesRaw }, { data: signupsRaw }] = await Promise.all([
     supabase
       .from('volunteer_roles')
-      .select('id, phase, time_label, description, min_count, sort_order')
+      .select(
+        'id, phase, time_label, description, min_count, backup_count, sort_order'
+      )
       .eq('event_id', event.id)
       .order('sort_order'),
     adminClient
@@ -87,7 +90,7 @@ export default async function EventVolunteerPage() {
 
   const roles: EventRole[] = (rolesRaw ?? []).map((r) => {
     const roleSignups = signups.filter((s) => s.role_id === r.id)
-    const cap = r.min_count * 2
+    const cap = r.min_count + r.backup_count
     const slots: Slot[] = []
     for (let i = 0; i < cap; i++) {
       const sign = roleSignups[i] ?? null
@@ -114,6 +117,7 @@ export default async function EventVolunteerPage() {
       time_label: r.time_label,
       description: r.description,
       min_count: r.min_count,
+      backup_count: r.backup_count,
       slots,
       myIndex,
     }

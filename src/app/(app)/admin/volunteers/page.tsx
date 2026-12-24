@@ -32,7 +32,9 @@ export default async function AdminVolunteersPage() {
   ] = await Promise.all([
     supabase
       .from('volunteer_roles')
-      .select('id, phase, time_label, description, min_count, sort_order')
+      .select(
+        'id, phase, time_label, description, min_count, backup_count, sort_order'
+      )
       .eq('event_id', event.id)
       .order('sort_order'),
     supabase
@@ -100,7 +102,7 @@ export default async function AdminVolunteersPage() {
 
   const eventRoles = (rolesRaw ?? []).map((r) => {
     const signupsForRole = eventSignupsByRole.get(r.id) ?? []
-    const cap = r.min_count * 2
+    const cap = r.min_count + r.backup_count
     return {
       id: r.id,
       phase: r.phase as

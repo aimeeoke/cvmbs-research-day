@@ -21,6 +21,7 @@ export default async function SchedulingPage() {
       .from('submissions')
       .select(
         `id, title, status, assigned_session, presentation_number,
+         session_preference, classification,
          submission_authors(display_name, is_presenter, position)`
       )
       .in('status', ['submitted', 'finalized']),
@@ -49,6 +50,8 @@ export default async function SchedulingPage() {
     status: string
     assigned_session: string | null
     presentation_number: string | null
+    session_preference: string | null
+    classification: string | null
     submission_authors:
       | {
           display_name: string | null
@@ -85,6 +88,8 @@ export default async function SchedulingPage() {
         ? stripAffiliation(presenter.display_name)
         : null,
       title: r.title ?? '',
+      session_preference: r.session_preference,
+      classification: r.classification,
       assigned_format,
       assigned_session: r.assigned_session,
       presentation_number: r.presentation_number,

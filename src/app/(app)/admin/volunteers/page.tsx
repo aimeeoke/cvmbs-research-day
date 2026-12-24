@@ -149,6 +149,8 @@ export default async function AdminVolunteersPage() {
     judges: judges.map((j) => ({
       eligibility: j.eligibility,
       cancelled_at: j.cancelled_at,
+      preferred_time_slots: j.preferred_time_slots,
+      preferred_formats: j.preferred_formats,
     })),
   })
 

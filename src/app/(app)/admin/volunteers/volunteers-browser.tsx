@@ -109,8 +109,53 @@ export function AdminVolunteersBrowser({
 }
 
 function JudgeNeedsCard({ needs }: { needs: JudgeNeeds }) {
+  const committedSignups =
+    needs.currentSignups - needs.noPreferencePool.total
   const gap = needs.totalJudgesNeeded - needs.currentSignups
   const shortfall = Math.max(0, gap)
+
+  const rows: Array<{
+    label: string
+    posters: number | null
+    needed: number
+    matching: number
+    perJudge: string
+    eligibility: string
+  }> = [
+    {
+      label: 'Oral (4 time slots)',
+      posters: null,
+      needed: needs.oral.needed,
+      matching: needs.oral.matching,
+      perJudge: '2 / slot',
+      eligibility: 'Faculty only',
+    },
+    {
+      label: 'Session I posters',
+      posters: needs.session1Posters,
+      needed: needs.session1.needed,
+      matching: needs.session1.matching,
+      perJudge: 'max 5',
+      eligibility: 'Faculty / advanced',
+    },
+    {
+      label: 'Session II posters',
+      posters: needs.session2Posters,
+      needed: needs.session2.needed,
+      matching: needs.session2.matching,
+      perJudge: 'max 5',
+      eligibility: 'Faculty / advanced',
+    },
+    {
+      label: 'Undergrad posters',
+      posters: needs.undergradPosters,
+      needed: needs.undergrad.needed,
+      matching: needs.undergrad.matching,
+      perJudge: 'max 3',
+      eligibility: 'Faculty / advanced / early',
+    },
+  ]
+
   return (
     <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 space-y-4">
       <div className="flex items-baseline justify-between gap-2 flex-wrap">
@@ -140,58 +185,73 @@ function JudgeNeedsCard({ needs }: { needs: JudgeNeeds }) {
             <tr className="text-left text-xs uppercase tracking-wide text-gray-500">
               <th className="py-1 pr-3">Session</th>
               <th className="py-1 pr-3 text-right">Posters</th>
-              <th className="py-1 pr-3 text-right">Judges needed</th>
+              <th className="py-1 pr-3 text-right">Needed</th>
+              <th className="py-1 pr-3 text-right">Signed up</th>
+              <th className="py-1 pr-3 text-right">Gap</th>
               <th className="py-1 pr-3 text-right">Posters / judge</th>
               <th className="py-1 pr-3">Eligibility</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            <tr>
-              <td className="py-1 pr-3 text-gray-900">Oral (4 time slots)</td>
-              <td className="py-1 pr-3 text-right text-gray-500">—</td>
-              <td className="py-1 pr-3 text-right font-semibold text-gray-900 tabular-nums">
-                {needs.judgesForOral}
-              </td>
-              <td className="py-1 pr-3 text-right text-gray-500">2 / slot</td>
-              <td className="py-1 pr-3 text-gray-700">Faculty only</td>
-            </tr>
-            <tr>
-              <td className="py-1 pr-3 text-gray-900">Undergrad posters</td>
-              <td className="py-1 pr-3 text-right text-gray-700 tabular-nums">
-                {needs.undergradPosters}
-              </td>
-              <td className="py-1 pr-3 text-right font-semibold text-gray-900 tabular-nums">
-                {needs.judgesForUndergrad}
-              </td>
-              <td className="py-1 pr-3 text-right text-gray-500">max 3</td>
-              <td className="py-1 pr-3 text-gray-700">
-                Faculty / advanced / early
-              </td>
-            </tr>
-            <tr>
-              <td className="py-1 pr-3 text-gray-900">Session I posters</td>
-              <td className="py-1 pr-3 text-right text-gray-700 tabular-nums">
-                {needs.session1Posters}
-              </td>
-              <td className="py-1 pr-3 text-right font-semibold text-gray-900 tabular-nums">
-                {needs.judgesForS1}
-              </td>
-              <td className="py-1 pr-3 text-right text-gray-500">max 5</td>
-              <td className="py-1 pr-3 text-gray-700">Faculty / advanced</td>
-            </tr>
-            <tr>
-              <td className="py-1 pr-3 text-gray-900">Session II posters</td>
-              <td className="py-1 pr-3 text-right text-gray-700 tabular-nums">
-                {needs.session2Posters}
-              </td>
-              <td className="py-1 pr-3 text-right font-semibold text-gray-900 tabular-nums">
-                {needs.judgesForS2}
-              </td>
-              <td className="py-1 pr-3 text-right text-gray-500">max 5</td>
-              <td className="py-1 pr-3 text-gray-700">Faculty / advanced</td>
-            </tr>
+            {rows.map((r) => {
+              const rowGap = r.needed - r.matching
+              return (
+                <tr key={r.label}>
+                  <td className="py-1 pr-3 text-gray-900">{r.label}</td>
+                  <td className="py-1 pr-3 text-right text-gray-700 tabular-nums">
+                    {r.posters == null ? '—' : r.posters}
+                  </td>
+                  <td className="py-1 pr-3 text-right font-semibold text-gray-900 tabular-nums">
+                    {r.needed}
+                  </td>
+                  <td className="py-1 pr-3 text-right tabular-nums text-gray-900">
+                    {r.matching}
+                  </td>
+                  <td
+                    className={`py-1 pr-3 text-right font-semibold tabular-nums ${
+                      rowGap > 0
+                        ? 'text-amber-800'
+                        : r.needed === 0
+                          ? 'text-gray-400'
+                          : 'text-green-800'
+                    }`}
+                  >
+                    {rowGap > 0 ? `+${rowGap}` : rowGap === 0 ? '0' : rowGap}
+                  </td>
+                  <td className="py-1 pr-3 text-right text-gray-500">
+                    {r.perJudge}
+                  </td>
+                  <td className="py-1 pr-3 text-gray-700">{r.eligibility}</td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
+        <p className="text-[11px] text-gray-500 mt-1">
+          &ldquo;Signed up&rdquo; counts judges whose eligibility, format, and
+          time-slot preferences match the session. Judges may appear in more
+          than one row (e.g. a faculty member available for both Session I
+          and Session II). Fully-flexible floaters are tracked separately
+          below.
+        </p>
+      </div>
+
+      <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <span className="font-semibold text-gray-900">
+              🎯 No-preference pool: {needs.noPreferencePool.total}
+            </span>
+            <span className="text-xs text-gray-600 ml-2">
+              ({needs.noPreferencePool.faculty} faculty ·{' '}
+              {needs.noPreferencePool.advanced} advanced ·{' '}
+              {needs.noPreferencePool.early} early)
+            </span>
+          </div>
+          <div className="text-xs text-gray-600">
+            Flexible on time + format — assign last to backfill gaps.
+          </div>
+        </div>
       </div>
 
       <div
@@ -204,12 +264,12 @@ function JudgeNeedsCard({ needs }: { needs: JudgeNeeds }) {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <span className="font-semibold">
-              Signed up: {needs.currentSignups}
+              Signed up total: {needs.currentSignups}
             </span>
             <span className="text-xs ml-2">
-              ({needs.facultyCount} faculty · {needs.advancedCount} advanced
-              {' · '}
-              {needs.earlyCount} early trainee)
+              ({committedSignups} committed · {needs.noPreferencePool.total}{' '}
+              flexible) — {needs.facultyCount} faculty ·{' '}
+              {needs.advancedCount} advanced · {needs.earlyCount} early
             </span>
           </div>
           <div className="font-semibold">
@@ -238,6 +298,13 @@ function JudgeNeedsCard({ needs }: { needs: JudgeNeeds }) {
           <li>
             Each poster gets 2 judges. Max load: 3 posters per undergrad-session
             judge, 5 posters per Session I/II judge.
+          </li>
+          <li>
+            &ldquo;Signed up&rdquo; per row = active judges whose eligibility
+            allows the format, who ticked the matching format, and whose
+            time-slot picks overlap that session. Judges who ticked every
+            slot AND every eligible format are pulled into the
+            no-preference pool instead.
           </li>
         </ul>
       </details>

@@ -13,6 +13,8 @@ export type ScheduleRow = {
   id: string
   presenter_name: string | null
   title: string
+  session_preference: string | null
+  classification: string | null
   assigned_format: 'Oral' | 'Poster' | null
   assigned_session: string | null
   presentation_number: string | null
@@ -36,6 +38,8 @@ export function SchedulingBrowser({ rows }: { rows: ScheduleRow[] }) {
       const hay = [
         r.presenter_name ?? '',
         richTextToPlainText(r.title),
+        r.session_preference ?? '',
+        r.classification ?? '',
         r.assigned_session ?? '',
         r.presentation_number ?? '',
       ]
@@ -87,7 +91,7 @@ export function SchedulingBrowser({ rows }: { rows: ScheduleRow[] }) {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search presenter, title, session, or #…"
+            placeholder="Search presenter, title, preference, session, or #…"
             className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-[#1E4D2B] focus:border-[#1E4D2B]"
           />
         </div>
@@ -123,7 +127,9 @@ export function SchedulingBrowser({ rows }: { rows: ScheduleRow[] }) {
           <thead className="bg-gray-50 text-gray-700 text-xs uppercase tracking-wide">
             <tr>
               <th className="px-3 py-2 text-left font-semibold">Presenter</th>
-              <th className="px-3 py-2 text-left font-semibold">Title</th>
+              <th className="px-3 py-2 text-left font-semibold">
+                Time preference
+              </th>
               <th className="px-3 py-2 text-left font-semibold">Format</th>
               <th className="px-3 py-2 text-left font-semibold">Session</th>
               <th className="px-3 py-2 text-left font-semibold">Time</th>
@@ -193,19 +199,23 @@ function ScheduleTableRow({ row }: { row: ScheduleRow }) {
     save({ presentation_number: trimmed })
   }
 
+  const titleText = richTextToPlainText(row.title).trim()
+
   return (
     <tr className="hover:bg-gray-50 align-top">
-      <td className="px-3 py-2 font-medium text-gray-900 whitespace-nowrap">
+      <td
+        className="px-3 py-2 font-medium text-gray-900 whitespace-nowrap"
+        title={titleText || undefined}
+      >
         {row.presenter_name ?? (
           <em className="text-gray-400">No presenter</em>
         )}
       </td>
-      <td className="px-3 py-2 text-gray-700 max-w-md">
-        <span className="line-clamp-2">
-          {richTextToPlainText(row.title).trim() || (
-            <em className="text-gray-400">Untitled</em>
-          )}
-        </span>
+      <td className="px-3 py-2">
+        <PreferenceCell
+          preference={row.session_preference}
+          classification={row.classification}
+        />
       </td>
       <td className="px-3 py-2">
         {row.assigned_format === 'Oral' ? (
@@ -267,6 +277,47 @@ function ScheduleTableRow({ row }: { row: ScheduleRow }) {
         </div>
       </td>
     </tr>
+  )
+}
+
+function PreferenceCell({
+  preference,
+  classification,
+}: {
+  preference: string | null
+  classification: string | null
+}) {
+  // Undergrads always present in the undergrad poster session regardless of
+  // what they picked — surface that explicitly so admins don't second-guess.
+  if (classification === 'Undergraduate Student') {
+    return (
+      <div className="flex flex-col gap-0.5">
+        <span className="inline-flex items-center px-2 py-0.5 rounded bg-purple-100 text-purple-900 text-xs font-semibold w-max">
+          Undergrad poster
+        </span>
+        {preference && preference !== 'Undergraduate poster' && (
+          <span className="text-[11px] text-gray-500">
+            picked: {preference}
+          </span>
+        )}
+      </div>
+    )
+  }
+
+  const p = preference ?? 'No preference'
+  const styles: Record<string, string> = {
+    Early: 'bg-emerald-100 text-emerald-900',
+    Late: 'bg-indigo-100 text-indigo-900',
+    'No preference': 'bg-gray-100 text-gray-700',
+    'Undergraduate poster': 'bg-purple-100 text-purple-900',
+  }
+  const cls = styles[p] ?? 'bg-gray-100 text-gray-700'
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${cls}`}
+    >
+      {p}
+    </span>
   )
 }
 

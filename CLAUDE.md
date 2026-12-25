@@ -8,7 +8,89 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Dec 19, 2026 (concurrency: hard-block stale saves + sessionStorage stash)
+### ▶️ Resume HERE — Dec 24, 2026 (judge assignment visibility + volunteer role tweaks)
+
+Three small admin-facing sprints — all committed and pushed. Two commits
+on main: `7ccb74e` (judge-needs per-category + scheduling time-preference
+column) and `06848bd` (volunteer backup_count + reception row + swag
+rename). One migration ran in Supabase during the session.
+
+1. **Per-category judge signup counts on `/admin/volunteers`** (`7ccb74e`).
+   The "Judges needed" card now shows, for each session (Oral, Session I,
+   Session II, Undergrad), how many signed-up judges match that slot by
+   eligibility + format + time-slot preference, alongside the demand
+   number. Two new columns: "Signed up" (count of matching active judges)
+   and "Gap" (amber when short, green when met). Rows reordered so Oral
+   (smallest need = 8 faculty) is first, then Sessions I & II (biggest
+   expected need), then Undergrad.
+   - A separate **no-preference pool** row below the table tracks fully
+     flexible judges — those who ticked ALL three time slots AND every
+     format their eligibility allows. These are the floaters assigned
+     last to backfill gaps. The pool is EXCLUDED from per-category
+     "Signed up" counts so the per-session numbers reflect judges who
+     specifically chose that slot.
+   - Judges may appear in more than one row (e.g., faculty available for
+     both Session I and Session II shows up in both). Footnote on the
+     card calls this out so Aimee doesn't read overlap counts as double-
+     counted total signups.
+   - `judge-needs.ts` was restructured — `computeJudgeNeeds` now also
+     takes `preferred_time_slots` + `preferred_formats` per judge and
+     returns a `CategorySignups` object per slot plus a `noPreferencePool`
+     breakdown by eligibility.
+   - **Conflicts intentionally NOT auto-wired.** Conflicts are free-text
+     ("Dr. X's student"), and the oral roster isn't fully locked, so
+     cross-reference stays manual for now — the conflict column on the
+     judges table remains the surface. If the oral roster locks before
+     assignment, this is the follow-up: parse the free-text conflicts
+     and flag overlap with the released oral presenter list.
+
+2. **Time-preference column replaces Title on `/admin/scheduling`**
+   (`7ccb74e`). Reads `submissions.session_preference` as a colored
+   pill — green=Early, indigo=Late, gray=No preference, purple=Undergrad
+   poster. Undergrads ALWAYS render as "Undergrad poster" regardless of
+   what they picked, with a small "picked: X" line beneath when their
+   stored preference differs — because that's a constraint, not a
+   preference. Title stays searchable in the haystack (preference +
+   classification now searchable too) and shows as a tooltip when
+   hovering the presenter cell.
+
+3. **Volunteer backup_count column + reception setup role + swag rename**
+   (`06848bd` + migration `2026-12-24_volunteer_backup_count_swag_reception.sql`,
+   already applied in Supabase by Aimee).
+   - **Why a schema change was needed:** the old implicit cap was
+     `min_count * 2` (equal primary + backup). The new reception setup
+     role is 4 primary + 2 backup, which the N+N model can't express.
+     New `backup_count INT NOT NULL` column with default 0; existing
+     rows back-filled to `backup_count = min_count` so the 17 seeded
+     roles keep their original cap. New rows must set backup_count
+     explicitly (default 0 forces it). Cap computation is now
+     `min_count + backup_count` in all four code paths (sign-up action,
+     public volunteer page, admin volunteers page, event-signup UI line
+     "N primary + M backup").
+   - **Jan 23 · 3:45 – 4:30 pm reception setup** — "Rearrange tables
+     and add chairs for the award reception." 4 primary + 2 backup,
+     phase=saturday_afternoon, sort_order=230 (sits between the
+     3:15 – 3:30 pm final poster takedown at 220 and the 5:30 – 6:00 pm
+     pack-up at 300).
+   - **"Sticker distribution" → "Swag distribution"** on both morning
+     (sort_order 90) and afternoon (sort_order 130) rows. UPDATE
+     matches on exact description so re-running the migration is a
+     no-op. Sidebar blurb copy on `/volunteer/event` also changed from
+     "morning sticker table" → "morning swag table", and the
+     saturday_afternoon blurb now mentions reception setup.
+   - Migration is idempotent (DO $$ guard on the CHECK constraint,
+     `IF NOT EXISTS` on the column add, NOT EXISTS guard on the
+     INSERT keyed to sort_order 230).
+
+**Still to do:**
+- Aimee is about to work on the next task — reconfirm scope when resuming.
+- Pre-existing `Date.now()` lint warnings in `page.tsx:149` and
+  `submit-form.tsx` (StatusHeader `pastSubmissionClose`) are still open
+  from Dec 19 — not introduced here.
+
+---
+
+### Previous resume — Dec 19, 2026 (concurrency: hard-block stale saves + sessionStorage stash)
 
 Session solved **Problem 3** from the Dec 18 resume marker — the
 `/submit` last-save-wins race between admin + mentor (or two mentors)
@@ -1046,6 +1128,7 @@ Applied here for Green Labs certification PDFs.
 31. `supabase/migrations/2026-12-15_presentation_schedule.sql` — Dec 15, 2026 — submissions.assigned_session + submissions.presentation_number + events.schedule_released_at (backs the /admin/scheduling tool; time derived from session in app code, not stored)
 32. `supabase/migrations/2026-12-18_submission_authors_select_rls_fix.sql` — Dec 18, 2026 — splits the FOR ALL policy into FOR SELECT (unrestricted via access-helper) + separate write policies that keep the status gate. Fixes author rows silently disappearing for non-admins on finalized/withdrawn abstracts.
 33. `supabase/migrations/2026-12-18_load_mentor_names_and_roles.sql` — Dec 18, 2026 — backfills first_name/last_name/full_name/email on 92 signed-up mentor profiles + grants the 'mentor' role in user_roles. Generated by `scripts/load-mentor-profiles.mjs` from `docs/ResearchDay_mentors.xlsx`.
+34. `supabase/migrations/2026-12-24_volunteer_backup_count_swag_reception.sql` — Dec 24, 2026 — adds `volunteer_roles.backup_count` (back-filled to `min_count` for existing rows, default 0 for new rows), renames "Sticker distribution" morning + afternoon rows to "Swag distribution", inserts Jan 23 · 3:45 – 4:30 pm award-reception setup role (min_count=4, backup_count=2, sort_order=230).
 
 ### Deploy
 - [x] **Sep 28, 2026 — Vercel cutover done.** `researchday.vercel.app`

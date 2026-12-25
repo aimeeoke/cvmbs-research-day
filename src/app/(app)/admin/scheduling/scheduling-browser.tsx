@@ -3,6 +3,8 @@
 import { useMemo, useState, useTransition } from 'react'
 import { Check, Loader2, Search } from 'lucide-react'
 import {
+  ORAL_SESSIONS,
+  POSTER_SESSIONS,
   sessionOptionsForFormat,
   timeForSession,
 } from '@/lib/presentation-schedule'
@@ -50,36 +52,39 @@ export function SchedulingBrowser({ rows }: { rows: ScheduleRow[] }) {
   }, [rows, query, formatFilter])
 
   const counts = useMemo(() => {
-    let oral = 0
-    let poster = 0
-    let unassigned = 0
-    let scheduled = 0
+    let unassignedFormat = 0
+    let unscheduledInBucket = 0
+    const bySession = new Map<string, number>()
+    const bumpSession = (name: string) =>
+      bySession.set(name, (bySession.get(name) ?? 0) + 1)
+
     for (const r of rows) {
-      if (r.assigned_format === 'Oral') oral++
-      else if (r.assigned_format === 'Poster') poster++
-      else unassigned++
-      if (r.assigned_session && r.presentation_number) scheduled++
+      if (r.assigned_format === null) {
+        unassignedFormat++
+        continue
+      }
+      if (r.assigned_session) {
+        bumpSession(r.assigned_session)
+      } else {
+        unscheduledInBucket++
+      }
     }
-    return { oral, poster, unassigned, scheduled, total: rows.length }
+    return {
+      total: rows.length,
+      unassignedFormat,
+      unscheduledInBucket,
+      bySession,
+    }
   }, [rows])
 
   return (
     <div className="space-y-4">
-      <section className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-3">
-        <CountCard label="Total" value={counts.total} />
-        <CountCard label="Oral" value={counts.oral} tone="text-[#1E4D2B]" />
-        <CountCard label="Poster" value={counts.poster} tone="text-blue-700" />
-        <CountCard
-          label="No assignment"
-          value={counts.unassigned}
-          tone={counts.unassigned > 0 ? 'text-amber-700' : 'text-gray-900'}
-        />
-        <CountCard
-          label="Scheduled (both set)"
-          value={counts.scheduled}
-          tone="text-gray-900"
-        />
-      </section>
+      <SessionTally
+        total={counts.total}
+        unassignedFormat={counts.unassignedFormat}
+        unscheduledInBucket={counts.unscheduledInBucket}
+        bySession={counts.bySession}
+      />
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[16rem]">
@@ -107,11 +112,12 @@ export function SchedulingBrowser({ rows }: { rows: ScheduleRow[] }) {
         </select>
       </div>
 
-      {counts.unassigned > 0 && (
+      {counts.unassignedFormat > 0 && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          {counts.unassigned} submission{counts.unassigned === 1 ? '' : 's'}{' '}
-          {counts.unassigned === 1 ? 'does not' : 'do not'} have an Oral/Poster
-          assignment yet. Finish oral review in{' '}
+          {counts.unassignedFormat} submission
+          {counts.unassignedFormat === 1 ? '' : 's'}{' '}
+          {counts.unassignedFormat === 1 ? 'does not' : 'do not'} have an
+          Oral/Poster assignment yet. Finish oral review in{' '}
           <a
             href="/admin/oral-review"
             className="font-semibold underline hover:text-amber-950"
@@ -342,23 +348,185 @@ function SaveStatus({
   return <span className="w-4" aria-hidden="true" />
 }
 
-function CountCard({
-  label,
-  value,
-  tone,
+/**
+ * Per-session tally grouped by time block so the admin can spot imbalance
+ * between Session I and Session II at a glance. Oral talks and the
+ * time-matched poster bucket sit in the same block so the three parallel
+ * rooms are visible side-by-side.
+ */
+function SessionTally({
+  total,
+  unassignedFormat,
+  unscheduledInBucket,
+  bySession,
 }: {
-  label: string
-  value: number
-  tone?: string
+  total: number
+  unassignedFormat: number
+  unscheduledInBucket: number
+  bySession: Map<string, number>
 }) {
+  const BLOCKS: Array<{
+    title: string
+    time: string
+    items: Array<{ label: string; session: string; tone: 'oral' | 'poster' }>
+  }> = [
+    {
+      title: 'Undergraduate',
+      time: timeForSession('Undergraduate') ?? '',
+      items: [
+        { label: 'Poster', session: 'Undergraduate', tone: 'poster' },
+      ],
+    },
+    {
+      title: 'Session I',
+      time: timeForSession('Session I') ?? '',
+      items: [
+        {
+          label: 'Oral · Boardroom',
+          session: 'Session I - Boardroom',
+          tone: 'oral',
+        },
+        {
+          label: 'Oral · Auditorium',
+          session: 'Session I - Auditorium',
+          tone: 'oral',
+        },
+        { label: 'Poster', session: 'Session I', tone: 'poster' },
+      ],
+    },
+    {
+      title: 'Session II',
+      time: timeForSession('Session II') ?? '',
+      items: [
+        {
+          label: 'Oral · Boardroom',
+          session: 'Session II - Boardroom',
+          tone: 'oral',
+        },
+        {
+          label: 'Oral · Auditorium',
+          session: 'Session II - Auditorium',
+          tone: 'oral',
+        },
+        { label: 'Poster', session: 'Session II', tone: 'poster' },
+      ],
+    },
+  ]
+
+  // Any session name that landed in the data but isn't in the canonical
+  // block list — surface it so legacy / free-text values don't silently
+  // disappear from the tally.
+  const KNOWN = new Set<string>([
+    ...POSTER_SESSIONS,
+    ...ORAL_SESSIONS,
+  ])
+  const others: Array<[string, number]> = []
+  for (const [name, count] of bySession) {
+    if (!KNOWN.has(name)) others.push([name, count])
+  }
+
+  const scheduled = Array.from(bySession.values()).reduce(
+    (sum, n) => sum + n,
+    0
+  )
+
   return (
-    <div className="bg-white rounded-lg border border-gray-200 p-3">
-      <div className="text-xs uppercase tracking-wide text-gray-500">
-        {label}
+    <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-semibold text-gray-900">
+          📊 Assigned by session
+        </h2>
+        <div className="text-xs text-gray-500">
+          <span className="font-semibold text-gray-900">{total}</span> total ·{' '}
+          <span className="font-semibold text-gray-900">{scheduled}</span> in a
+          session
+          {unscheduledInBucket > 0 && (
+            <>
+              {' '}
+              ·{' '}
+              <span className="font-semibold text-amber-700">
+                {unscheduledInBucket}
+              </span>{' '}
+              assigned format but no session
+            </>
+          )}
+          {unassignedFormat > 0 && (
+            <>
+              {' '}
+              ·{' '}
+              <span className="font-semibold text-amber-700">
+                {unassignedFormat}
+              </span>{' '}
+              no format yet
+            </>
+          )}
+        </div>
       </div>
-      <div className={`text-2xl font-bold mt-0.5 ${tone ?? 'text-gray-900'}`}>
-        {value}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {BLOCKS.map((block) => {
+          const blockTotal = block.items.reduce(
+            (sum, it) => sum + (bySession.get(it.session) ?? 0),
+            0
+          )
+          return (
+            <div
+              key={block.title}
+              className="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-2"
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <div>
+                  <div className="text-sm font-semibold text-gray-900">
+                    {block.title}
+                  </div>
+                  <div className="text-[11px] text-gray-500">
+                    {block.time}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] uppercase tracking-wide text-gray-500">
+                    Block
+                  </div>
+                  <div className="text-xl font-bold tabular-nums text-gray-900">
+                    {blockTotal}
+                  </div>
+                </div>
+              </div>
+              <ul className="space-y-1">
+                {block.items.map((it) => {
+                  const n = bySession.get(it.session) ?? 0
+                  const tone =
+                    it.tone === 'oral'
+                      ? 'bg-[#1E4D2B] text-white'
+                      : 'bg-blue-100 text-blue-900'
+                  return (
+                    <li
+                      key={it.session}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span
+                        className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ${tone}`}
+                      >
+                        {it.label}
+                      </span>
+                      <span className="text-sm font-semibold tabular-nums text-gray-900">
+                        {n}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )
+        })}
       </div>
-    </div>
+      {others.length > 0 && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <span className="font-semibold">Unexpected session values:</span>{' '}
+          {others
+            .map(([name, count]) => `${name} (${count})`)
+            .join(' · ')}
+        </div>
+      )}
+    </section>
   )
 }

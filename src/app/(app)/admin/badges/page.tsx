@@ -223,9 +223,15 @@ export default async function AdminBadgesIndex() {
       <StickerTally catalog={sortedCatalog} tally={tally} />
 
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">
-          Abstracts ({rowsSorted.length})
-        </h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">
+            Abstracts ({rowsSorted.length})
+          </h2>
+          <p className="text-xs text-gray-500">
+            Click a presenter&apos;s name (or the Assign / revoke button) to
+            grant or revoke stickers for that abstract.
+          </p>
+        </div>
         <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
           <table className="min-w-full divide-y divide-gray-200 text-sm">
             <thead className="bg-gray-50">
@@ -234,16 +240,19 @@ export default async function AdminBadgesIndex() {
                 <th className="px-3 py-2 text-right">Badges</th>
                 <th className="px-3 py-2">Earned</th>
                 <th className="px-3 py-2 text-right">Overrides</th>
-                <th className="px-3 py-2"></th>
+                <th className="px-3 py-2 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {rowsSorted.map((r) => (
                 <tr key={r.id} className="hover:bg-gray-50">
                   <td className="px-3 py-2 align-top">
-                    <div className="font-medium text-gray-900">
+                    <Link
+                      href={`/admin/badges/${r.id}`}
+                      className="font-medium text-indigo-700 hover:underline"
+                    >
                       {r.presenter}
-                    </div>
+                    </Link>
                     <div
                       className="truncate text-xs text-gray-500"
                       title={r.titlePlain}
@@ -272,9 +281,9 @@ export default async function AdminBadgesIndex() {
                   <td className="px-3 py-2 align-top text-right">
                     <Link
                       href={`/admin/badges/${r.id}`}
-                      className="text-indigo-700 hover:underline whitespace-nowrap"
+                      className="inline-flex items-center whitespace-nowrap rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
                     >
-                      Review →
+                      Assign / revoke →
                     </Link>
                   </td>
                 </tr>

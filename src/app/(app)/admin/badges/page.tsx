@@ -4,7 +4,6 @@ import { EARLY_BIRD_COUNT } from '@/lib/leaderboard/achievements'
 import { computeEffectiveAchievementsForAbstract } from '@/lib/leaderboard/abstract-effective-achievements'
 import {
   ACHIEVEMENT_LIST,
-  ACHIEVEMENTS,
   FAMILY_LABELS,
   RARITY_ORDER,
   type Achievement,
@@ -132,8 +131,6 @@ export default async function AdminBadgesIndex() {
     presenter: string
     titlePlain: string
     status: string
-    effective: AchievementKey[]
-    overrideCount: number
   }
 
   // Tally across all abstracts — drives the top sticker-order summary.
@@ -170,8 +167,6 @@ export default async function AdminBadgesIndex() {
       presenter: presenterName,
       titlePlain: richTextToPlainText(s.title) || '(untitled)',
       status: s.status,
-      effective: Array.from(effective),
-      overrideCount: subOverrides.length,
     }
   })
 
@@ -191,14 +186,12 @@ export default async function AdminBadgesIndex() {
     return a.label.localeCompare(b.label)
   })
 
-  // Render rows sorted by effective count descending so the most-badged
-  // abstracts float up — useful when you're spot-checking the sticker list.
-  const rowsSorted = [...rows].sort((a, b) => {
-    if (b.effective.length !== a.effective.length) {
-      return b.effective.length - a.effective.length
-    }
-    return a.presenter.localeCompare(b.presenter)
-  })
+  // Alphabetical by last name — matches /admin/abstracts and /admin/scheduling.
+  // Presenter display names are "First Last" style; split on whitespace and
+  // use the final token. Falls back to the full string if there's no space.
+  const rowsSorted = [...rows].sort((a, b) =>
+    lastNameOf(a.presenter).localeCompare(lastNameOf(b.presenter))
+  )
 
   return (
     <div className="mx-auto max-w-6xl p-6 space-y-6">
@@ -228,8 +221,8 @@ export default async function AdminBadgesIndex() {
             Abstracts ({rowsSorted.length})
           </h2>
           <p className="text-xs text-gray-500">
-            Click a presenter&apos;s name (or the Assign / revoke button) to
-            grant or revoke stickers for that abstract.
+            Click a presenter&apos;s name to grant or revoke stickers for that
+            abstract.
           </p>
         </div>
         <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
@@ -237,54 +230,23 @@ export default async function AdminBadgesIndex() {
             <thead className="bg-gray-50">
               <tr className="text-left text-xs font-medium uppercase tracking-wide text-gray-500">
                 <th className="px-3 py-2">Presenter</th>
-                <th className="px-3 py-2 text-right">Badges</th>
-                <th className="px-3 py-2">Earned</th>
-                <th className="px-3 py-2 text-right">Overrides</th>
-                <th className="px-3 py-2 text-right">Action</th>
+                <th className="px-3 py-2">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {rowsSorted.map((r) => (
                 <tr key={r.id} className="hover:bg-gray-50">
-                  <td className="px-3 py-2 align-top">
+                  <td className="px-3 py-1.5">
                     <Link
                       href={`/admin/badges/${r.id}`}
                       className="font-medium text-indigo-700 hover:underline"
+                      title={r.titlePlain}
                     >
                       {r.presenter}
                     </Link>
-                    <div
-                      className="truncate text-xs text-gray-500"
-                      title={r.titlePlain}
-                    >
-                      {r.titlePlain}
-                    </div>
-                    <span className="mt-0.5 inline-block rounded bg-gray-100 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-gray-700">
-                      {r.status}
-                    </span>
                   </td>
-                  <td className="px-3 py-2 align-top text-right tabular-nums font-semibold text-gray-900">
-                    {r.effective.length}
-                  </td>
-                  <td className="px-3 py-2 align-top">
-                    <BadgeEmojiRow keys={r.effective} />
-                  </td>
-                  <td className="px-3 py-2 align-top text-right tabular-nums">
-                    {r.overrideCount > 0 ? (
-                      <span className="font-semibold text-amber-700">
-                        {r.overrideCount}
-                      </span>
-                    ) : (
-                      <span className="text-gray-400">—</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 align-top text-right">
-                    <Link
-                      href={`/admin/badges/${r.id}`}
-                      className="inline-flex items-center whitespace-nowrap rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
-                    >
-                      Assign / revoke →
-                    </Link>
+                  <td className="px-3 py-1.5">
+                    <StatusPill status={r.status} />
                   </td>
                 </tr>
               ))}
@@ -373,35 +335,27 @@ function StickerTally({
   )
 }
 
-/**
- * Compact emoji row — the at-a-glance summary per abstract in the index
- * table. Shows up to the first ~12 badges; "+N" overflow if there are
- * more. Hover title gives the full label list.
- */
-function BadgeEmojiRow({ keys }: { keys: AchievementKey[] }) {
-  if (keys.length === 0) {
-    return <span className="text-xs italic text-gray-400">no badges</span>
-  }
-  const MAX = 12
-  const shown = keys.slice(0, MAX)
-  const rest = keys.length - shown.length
-  const labelList = keys.map((k) => ACHIEVEMENTS[k]?.label ?? k).join(', ')
+/** Status pill — small color-coded chip so finalized vs submitted scans. */
+function StatusPill({ status }: { status: string }) {
+  const tone =
+    status === 'finalized'
+      ? 'bg-green-100 text-green-900'
+      : status === 'submitted'
+        ? 'bg-blue-100 text-blue-900'
+        : status === 'draft'
+          ? 'bg-gray-100 text-gray-700'
+          : 'bg-gray-100 text-gray-600'
   return (
-    <div
-      className="flex flex-wrap items-center gap-1 text-lg leading-none"
-      title={labelList}
+    <span
+      className={`inline-block rounded px-1.5 py-0.5 text-xs font-medium uppercase tracking-wide ${tone}`}
     >
-      {shown.map((k) => {
-        const a = ACHIEVEMENTS[k]
-        return (
-          <span key={k} aria-label={a?.label ?? k}>
-            {a?.emoji ?? '•'}
-          </span>
-        )
-      })}
-      {rest > 0 && (
-        <span className="text-xs font-medium text-gray-500">+{rest}</span>
-      )}
-    </div>
+      {status}
+    </span>
   )
+}
+
+function lastNameOf(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean)
+  const last = parts.length > 0 ? parts[parts.length - 1] : fullName
+  return last.toLowerCase()
 }

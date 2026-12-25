@@ -2,10 +2,10 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import {
-  computeAchievementsForAbstract,
   computeTriggerDetails,
   EARLY_BIRD_COUNT,
 } from '@/lib/leaderboard/achievements'
+import { computeEffectiveAchievementsForAbstract } from '@/lib/leaderboard/abstract-effective-achievements'
 import {
   ACHIEVEMENT_LIST,
   ACHIEVEMENTS,
@@ -39,7 +39,8 @@ export default async function AdminBadgeReview({ params }: { params: PageParams 
       supabase
         .from('submissions')
         .select(
-          'id, status, submitted_at, title, abstract, funding, affiliations'
+          `id, status, submitted_at, title, abstract, funding, affiliations,
+           presenter_previous_rd_count`
         )
         .eq('id', id)
         .maybeSingle(),
@@ -70,6 +71,7 @@ export default async function AdminBadgeReview({ params }: { params: PageParams 
         abstract: string | null
         funding: string | null
         affiliations: string[] | null
+        presenter_previous_rd_count: number | null
       }
     | null
   if (!s) notFound()
@@ -97,7 +99,13 @@ export default async function AdminBadgeReview({ params }: { params: PageParams 
   const presenter = authorList.find((a) => a.is_presenter)
   const earliestIds = new Set((earlyBirdRows ?? []).map((r) => r.id as string))
 
-  const computed = computeAchievementsForAbstract({
+  const overrideRows = (overrides ?? []) as Array<{
+    badge_key: string
+    action: 'grant' | 'revoke'
+    reason: string | null
+  }>
+
+  const { computed, effective } = computeEffectiveAchievementsForAbstract({
     id: s.id,
     submittedAt: s.submitted_at,
     submissionClosesAt: event.submission_closes_at ?? null,
@@ -109,6 +117,11 @@ export default async function AdminBadgeReview({ params }: { params: PageParams 
     abstractHtml: s.abstract,
     affiliations: s.affiliations ?? [],
     funding: s.funding,
+    presenterPreviousRdCount: s.presenter_previous_rd_count,
+    overrides: overrideRows.map((o) => ({
+      badge_key: o.badge_key,
+      action: o.action,
+    })),
   })
 
   const triggers = computeTriggerDetails({
@@ -118,20 +131,8 @@ export default async function AdminBadgeReview({ params }: { params: PageParams 
   })
 
   const overrideMap = new Map<string, { action: 'grant' | 'revoke'; reason: string | null }>()
-  for (const o of (overrides ?? []) as Array<{
-    badge_key: string
-    action: 'grant' | 'revoke'
-    reason: string | null
-  }>) {
+  for (const o of overrideRows) {
     overrideMap.set(o.badge_key, { action: o.action, reason: o.reason })
-  }
-
-  // Final effective set: computed ∪ grants − revokes.
-  const effective = new Set<AchievementKey>(computed)
-  for (const [key, o] of overrideMap) {
-    const k = key as AchievementKey
-    if (o.action === 'grant') effective.add(k)
-    else effective.delete(k)
   }
 
   // Order catalog like /achievements: by family then rarity.
@@ -167,16 +168,52 @@ export default async function AdminBadgeReview({ params }: { params: PageParams 
         </p>
       )}
 
-      <div className="mt-6 rounded border border-gray-200 bg-gray-50 p-4 text-sm">
-        <p className="font-semibold text-gray-900">
-          {effective.size} badge{effective.size === 1 ? '' : 's'} effective
-        </p>
-        <p className="text-gray-600">
-          {computed.size} computed + {overrideMap.size === 0 ? '0' : overrideMap.size} override
-          {overrideMap.size === 1 ? '' : 's'}. Grant adds a badge the keyword
-          logic missed; revoke removes a false positive.
-        </p>
-      </div>
+      <section className="mt-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-base font-semibold text-gray-900">
+            🏷️ Stickers earned
+          </h2>
+          <p className="text-xs text-gray-500">
+            {effective.size} effective ({computed.size} computed
+            {overrideMap.size > 0 && (
+              <>
+                {' '}
+                · {overrideMap.size} override
+                {overrideMap.size === 1 ? '' : 's'}
+              </>
+            )}
+            ). Grant adds a missed badge; revoke removes a false positive.
+          </p>
+        </div>
+        {effective.size === 0 ? (
+          <p className="mt-3 text-sm italic text-gray-500">
+            No badges earned yet.
+          </p>
+        ) : (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {sortedList
+              .filter((a) => effective.has(a.key))
+              .map((a) => {
+                const isOverrideGrant =
+                  overrideMap.get(a.key)?.action === 'grant'
+                return (
+                  <span
+                    key={a.key}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
+                      isOverrideGrant
+                        ? 'border-indigo-200 bg-indigo-50 text-indigo-900'
+                        : 'border-green-200 bg-green-50 text-green-900'
+                    }`}
+                    title={a.blurb}
+                  >
+                    <span className="text-sm leading-none">{a.emoji}</span>
+                    <span>{a.label}</span>
+                  </span>
+                )
+              })}
+          </div>
+        )}
+      </section>
 
       <div className="mt-6 space-y-6">
         {familyOrder.map((fam) => {

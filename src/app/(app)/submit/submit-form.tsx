@@ -38,6 +38,10 @@ import {
 } from './author-certs-section'
 import { isNextRedirectError } from '@/lib/next-redirect'
 import { timeForSession } from '@/lib/presentation-schedule'
+import {
+  ACHIEVEMENTS,
+  type AchievementKey,
+} from '@/lib/leaderboard/achievements-catalog'
 
 type Department = { id: string; name: string; short_name?: string | null }
 
@@ -86,6 +90,10 @@ type Props = {
   scheduleReleased?: boolean
   assignedSession?: string | null
   presentationNumber?: string | null
+  // Pre-computed per-abstract badges (computed + attendance - overrides),
+  // rendered as the "Stickers earned" section below Presentation details.
+  // Empty array = no badges yet (common on fresh drafts).
+  earnedAchievements?: AchievementKey[]
 }
 
 type PresenterFields = {
@@ -1270,6 +1278,10 @@ export function SubmitForm(props: Props) {
         presentationNumber={props.presentationNumber ?? null}
       />
 
+      {props.earnedAchievements !== undefined && (
+        <EarnedStickersSection earned={props.earnedAchievements} />
+      )}
+
       {!disabled && (
         <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-end pt-2 border-t border-gray-200">
           <button
@@ -1580,6 +1592,45 @@ function PresentationDetailRow({
       </dt>
       <dd className="text-sm text-gray-900 self-center">{value}</dd>
     </div>
+  )
+}
+
+/**
+ * Earned-sticker summary below Presentation details. Fed by server-computed
+ * effective badge list (per-abstract compute + attendance + admin overrides).
+ * Green Ambassador is intentionally omitted here — it's a per-author cert
+ * lookup and would need a separate pass; see /achievements for the full
+ * personal view including certs.
+ */
+function EarnedStickersSection({ earned }: { earned: AchievementKey[] }) {
+  const items = earned
+    .map((k) => ACHIEVEMENTS[k])
+    .filter((a): a is NonNullable<typeof a> => !!a)
+  return (
+    <Section
+      title="Stickers earned"
+      hint="Fun bonus — these are the Research Day 2027 achievement stickers your abstract has unlocked so far. Picked up from the registration table on event day."
+    >
+      {items.length === 0 ? (
+        <p className="text-sm italic text-gray-500">
+          No stickers unlocked yet. More fire as you fill out your abstract,
+          affiliations, and funding.
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {items.map((a) => (
+            <span
+              key={a.key}
+              className="inline-flex items-center gap-1.5 rounded-full border border-green-200 bg-green-50 px-2.5 py-1 text-sm text-green-900"
+              title={a.blurb}
+            >
+              <span className="text-base leading-none">{a.emoji}</span>
+              <span className="font-medium">{a.label}</span>
+            </span>
+          ))}
+        </div>
+      )}
+    </Section>
   )
 }
 

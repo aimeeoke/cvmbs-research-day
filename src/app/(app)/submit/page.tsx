@@ -6,6 +6,9 @@ import {
   getFacultyIdForUser,
 } from '@/lib/impersonation'
 import { authorIdentityKey, nameMatchKey } from '@/lib/name-match'
+import { EARLY_BIRD_COUNT } from '@/lib/leaderboard/achievements'
+import { computeEffectiveAchievementsForAbstract } from '@/lib/leaderboard/abstract-effective-achievements'
+import type { AchievementKey } from '@/lib/leaderboard/achievements-catalog'
 import type {
   AuthorInput,
   SubmissionInput,
@@ -44,6 +47,7 @@ export default async function SubmitPage({
     { data: facultyRows },
     { data: submission, error: subErr },
     { data: oralSelection },
+    { data: overrideRows },
   ] = await Promise.all([
     supabase.from('events').select('*').eq('is_active', true).maybeSingle(),
     supabase.from('departments').select('id, name, short_name').order('sort_order'),
@@ -66,6 +70,12 @@ export default async function SubmitPage({
       .select('submission_id')
       .eq('submission_id', id)
       .maybeSingle(),
+    // Admin grant/revoke overrides for THIS submission — feeds the earned
+    // achievements summary. RLS is "select auth" on badge_overrides.
+    supabase
+      .from('badge_overrides')
+      .select('badge_key, action')
+      .eq('submission_id', id),
   ])
 
   if (!event) {
@@ -320,6 +330,60 @@ export default async function SubmitPage({
   const assignedPresentationType: 'Oral' | 'Poster' | null =
     assignmentsReleased ? (oralSelection ? 'Oral' : 'Poster') : null
 
+  // Earned achievements for the sticker list below Presentation details.
+  // Event-wide ranking (Early Bird's first-50 set, First Blood holder) only
+  // rematters when an abstract's own trigger landed inside those windows,
+  // so we only query them when this abstract could possibly be inside.
+  const [{ data: earlyBirdRows }, { data: firstBloodRow }] = await Promise.all([
+    supabase
+      .from('submissions')
+      .select('id')
+      .eq('event_id', event.id)
+      .not('submitted_at', 'is', null)
+      .neq('status', 'withdrawn')
+      .order('submitted_at', { ascending: true })
+      .limit(EARLY_BIRD_COUNT),
+    supabase
+      .from('submissions')
+      .select('id')
+      .eq('event_id', event.id)
+      .not('submitted_at', 'is', null)
+      .neq('status', 'withdrawn')
+      .order('submitted_at', { ascending: true })
+      .limit(1)
+      .maybeSingle(),
+  ])
+  const earliestIds = new Set(
+    (earlyBirdRows ?? []).map((r) => r.id as string)
+  )
+  const firstBloodId = firstBloodRow?.id ?? null
+
+  const authorCount = initialAuthors.length
+  const mentorCount = initialAuthors.filter((a) => a.is_mentor).length
+  const { effective } = computeEffectiveAchievementsForAbstract({
+    id: submission.id,
+    submittedAt: (submission as { submitted_at?: string | null }).submitted_at ?? null,
+    submissionClosesAt:
+      (event as { submission_closes_at?: string | null }).submission_closes_at ??
+      null,
+    isAmongFirstN: earliestIds.has(submission.id),
+    isFirstBlood: submission.id === firstBloodId,
+    authorCount,
+    mentorCount,
+    titleHtml: submission.title ?? null,
+    abstractHtml: submission.abstract ?? null,
+    affiliations: (submission.affiliations as string[] | null) ?? [],
+    funding: submission.funding ?? null,
+    presenterPreviousRdCount:
+      (submission as { presenter_previous_rd_count?: number | null })
+        .presenter_previous_rd_count ?? null,
+    overrides: (overrideRows ?? []) as Array<{
+      badge_key: string
+      action: 'grant' | 'revoke'
+    }>,
+  })
+  const earnedAchievements: AchievementKey[] = Array.from(effective)
+
   const scheduleReleased = !!(
     event as { schedule_released_at?: string | null }
   ).schedule_released_at
@@ -357,6 +421,7 @@ export default async function SubmitPage({
       scheduleReleased={scheduleReleased}
       assignedSession={assignedSession}
       presentationNumber={presentationNumber}
+      earnedAchievements={earnedAchievements}
     />
   )
 }

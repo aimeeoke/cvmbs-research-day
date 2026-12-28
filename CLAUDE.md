@@ -8,7 +8,126 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Dec 24, 2026 (judge assignment visibility + volunteer role tweaks)
+### ▶️ Resume HERE — Dec 28, 2026 (badge stickers + scheduling tally + poster-number bulk load + dependabot sweep)
+
+Four-day arc (Dec 25 → 28). Working tree clean, origin/main at `f3385f5`,
+Dependabot alerts at 0 as of push time. One Supabase migration ran
+during the arc (`2026-12-27_load_poster_numbers.sql`). No untracked
+files.
+
+**Shipped in order:**
+
+1. **Badge sticker tooling — three surfaces** (`9e71146`, `c264d54`,
+   `7b7c8d5`).
+   - New shared helper `src/lib/leaderboard/abstract-effective-achievements.ts`
+     computes `(per-abstract compute + attendance - overrides)` in one
+     place so `/admin/badges`, `/admin/badges/[id]`, and `/submit`
+     stay in agreement. Green Ambassador is intentionally NOT in this
+     helper — it's a per-author cert cross-reference, handled only by
+     `presenter-achievements.ts` for the `/achievements` page.
+   - `/admin/badges` index got a top **"Stickers to order"** card that
+     groups every catalog badge by family (Timing / Content / Boss
+     battles / Author list / Affiliations / Funding / Attendance /
+     Green Labs / Day-of), shows a count per design, dims zero-count
+     entries. This is the *print-order* surface — read it when
+     deciding which sticker designs to actually order and how many.
+   - The abstracts list on that same page went through TWO iterations
+     this session. First landed as a richer row (Presenter + title +
+     status + badge count + emoji row + override count + action), but
+     the emoji row + wide columns pushed rows to ~400px tall each.
+     **Final shape is a compact two-column alphabetical table**
+     (Presenter linked, Status pill) sorted by last name — matches
+     `/admin/abstracts` and `/admin/scheduling`. Presenter name is a
+     link to the per-abstract review page (that's where grant/revoke
+     lives). Title is kept as a tooltip on the presenter cell, not a
+     visible column. **If anyone's tempted to add columns back here —
+     don't.** The user explicitly asked for two columns.
+   - `/admin/badges/[id]` review page got a top **"Stickers earned"**
+     chip row above the family-by-family list. Grant/revoke buttons
+     and keyword-hit panels below are unchanged (user explicitly
+     called out they like seeing the keyword hits).
+   - `/submit?id=...` got an **"Stickers earned"** section below
+     Presentation details, rendered as emoji+label chips. Driven by
+     server-computed `earnedAchievements` prop so each presenter can
+     see what their abstract has unlocked. Prop is conditional — only
+     rendered when passed — so the admin abstract review (which also
+     uses `SubmitForm`) doesn't accidentally show an empty section.
+
+2. **Scheduling per-session tally** (`341941e`). The top of
+   `/admin/scheduling` was previously "Oral: X · Poster: Y" which
+   didn't help balance the three parallel rooms within each time
+   block. Replaced with a per-session grid grouped by time block
+   (Undergraduate / Session I / Session II). Each block shows its
+   oral rooms side by side with its poster bucket plus a block total.
+   Green pills for oral, blue for poster. Totals line above:
+   "`N total · M in a session`" with amber call-outs for
+   "assigned a format but no session yet" and "no format yet" when
+   non-zero. Legacy / free-text session values that don't match the
+   canonical seven buckets surface in an amber footer so they aren't
+   silently invisible.
+
+3. **Bulk poster-number import** (`1cd3bd7`). Committee delivered
+   `docs/poster_numbers.csv` with 195 poster assignments. New loader
+   `scripts/load-poster-numbers.mjs` (same pattern as the faculty and
+   MGL ambassador loaders) reads the CSV and emits
+   `supabase/migrations/2026-12-27_load_poster_numbers.sql`. Match key
+   is the 8-char abstract ID prefix (`submissions.id::text LIKE
+   '<prefix>%'`). Wrapped in a PL/pgSQL DO block that:
+   - **Aborts on prefix collision** (>1 match) so two posters can't
+     silently scramble if the DB ever has UUIDs starting with the
+     same 8 chars.
+   - **Emits NOTICE** when a prefix matches 0 rows, keeps going, and
+     reports totals at the end.
+   - **Scopes to active event + non-withdrawn**.
+   - **Idempotent** — re-runs just overwrite with the same values,
+     so the Albalawi → Bond rows Aimee had entered by hand first
+     were a no-op on re-run.
+
+   194 of 195 rows landed. One skipped: **Lily Stevens, Session I
+   #144** — Excel exported her all-numeric hex abstract ID as
+   scientific notation (`"9.75E+08"`), which can't be recovered
+   deterministically (could be any `97500000`–`97599999`). Aimee
+   assigned it manually via `/admin/scheduling`. If this pattern
+   repeats (another CSV with numeric-only IDs), the fix is: format
+   the Abstract ID column as **Text** before pasting into Excel so
+   it stops helpfully converting hex strings to floats.
+
+4. **Dependabot sweep** (`f3385f5`). Three advisories were open going
+   into this session (1 high + 2 moderate):
+   - `sanitize-html` 2.18.1 → 2.19.0 (3 XSS fixes — same package
+     backs the `/submit` rich-text sanitizer, real exposure).
+   - `domutils` 4.0.2 → 4.1.2 (6 high-severity DoS / quadratic-time
+     advisories).
+   - `semver` root 6.3.1 → 6.3.2 and nested (sharp,
+     is-bun-module, typescript-estree) → 7.8.6 (ReDoS).
+
+   Dependabot PR #4 had been open for the sanitize-html bump but was
+   stale (branch created before several unrelated commits that
+   touched `package-lock.json`). User misread the Dependabot run log
+   as a failure — it was actually `"Deferring creation of a new pull
+   request. The existing pull request will update in a separate job"`,
+   which is success behavior (don't open a duplicate).
+
+   Rather than rebase PR #4 and leave two alerts open, ran
+   `npm audit fix` locally — one lockfile-only commit covered all
+   three advisories. **`package.json` is untouched**; only
+   `package-lock.json` changed. `npm audit` reports 0, type check
+   passes. PR #4 is now redundant — Aimee can close it with a
+   `@dependabot close` comment or manually. This matches the pattern
+   of the earlier lockfile-only audit fix (commit `0eae119`).
+
+**Still open at session end:**
+- Pre-existing `Date.now()` lint warnings at `src/app/(app)/submit/page.tsx:149`
+  and `src/app/(app)/submit/submit-form.tsx:1434` (inside the
+  `pastSubmissionClose` check). Still not introduced here. Fix is to
+  wrap in `useMemo` or move to a server-side computed prop when
+  either file is next touched.
+- PR #4 (dependabot sanitize-html) is now redundant and should be
+  closed.
+
+---
+
+### Previous resume — Dec 24, 2026 (judge assignment visibility + volunteer role tweaks)
 
 Three small admin-facing sprints — all committed and pushed. Two commits
 on main: `7ccb74e` (judge-needs per-category + scheduling time-preference
@@ -1129,6 +1248,7 @@ Applied here for Green Labs certification PDFs.
 32. `supabase/migrations/2026-12-18_submission_authors_select_rls_fix.sql` — Dec 18, 2026 — splits the FOR ALL policy into FOR SELECT (unrestricted via access-helper) + separate write policies that keep the status gate. Fixes author rows silently disappearing for non-admins on finalized/withdrawn abstracts.
 33. `supabase/migrations/2026-12-18_load_mentor_names_and_roles.sql` — Dec 18, 2026 — backfills first_name/last_name/full_name/email on 92 signed-up mentor profiles + grants the 'mentor' role in user_roles. Generated by `scripts/load-mentor-profiles.mjs` from `docs/ResearchDay_mentors.xlsx`.
 34. `supabase/migrations/2026-12-24_volunteer_backup_count_swag_reception.sql` — Dec 24, 2026 — adds `volunteer_roles.backup_count` (back-filled to `min_count` for existing rows, default 0 for new rows), renames "Sticker distribution" morning + afternoon rows to "Swag distribution", inserts Jan 23 · 3:45 – 4:30 pm award-reception setup role (min_count=4, backup_count=2, sort_order=230).
+35. `supabase/migrations/2026-12-27_load_poster_numbers.sql` — Dec 27, 2026 — bulk-updates `assigned_session` + `presentation_number` for 194 poster rows from `docs/poster_numbers.csv`. Generated by `scripts/load-poster-numbers.mjs`; matches by 8-char abstract ID prefix; PL/pgSQL DO block aborts on prefix collision and emits NOTICE on 0-match; idempotent. One row (Lily Stevens, Session I #144) skipped due to Excel scientific-notation corruption of her all-numeric Abstract ID and entered manually via `/admin/scheduling`.
 
 ### Deploy
 - [x] **Sep 28, 2026 — Vercel cutover done.** `researchday.vercel.app`

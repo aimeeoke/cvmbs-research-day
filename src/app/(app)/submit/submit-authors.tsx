@@ -34,6 +34,9 @@ export type DepartmentOption = {
 }
 
 export type MentorCvmbsState = {
+  // DB id of the submission_authors row this slot was loaded from. Null for
+  // slots that were empty on load (no existing mentor row for this slot).
+  id: string | null
   mode: 'picker' | 'not_listed'
   faculty_id: string | null
   name: string
@@ -51,6 +54,9 @@ export type MentorCvmbsState = {
 }
 
 export type CoauthorState = {
+  // DB id of the submission_authors row this coauthor was loaded from. Null for
+  // coauthors added in the current session (not yet saved to the DB).
+  id: string | null
   key: string
   name: string
   department_id: string | null
@@ -375,22 +381,33 @@ export function CvmbsMentorSlot({
 export function CoauthorList({
   value,
   onChange,
+  onRemoveId,
   departments,
   disabled,
 }: {
   value: CoauthorState[]
   onChange: (next: CoauthorState[]) => void
+  // Called with the DB id of a coauthor row when the user clicks X on a row
+  // that was loaded from the database. The parent form appends this id to
+  // removed_author_ids so the server treats it as an intentional delete rather
+  // than a silent drop.
+  onRemoveId?: (id: string) => void
   departments: DepartmentOption[]
   disabled?: boolean
 }) {
   const update = (idx: number, patch: Partial<CoauthorState>) => {
     onChange(value.map((c, i) => (i === idx ? { ...c, ...patch } : c)))
   }
-  const remove = (idx: number) => onChange(value.filter((_, i) => i !== idx))
+  const remove = (idx: number) => {
+    const row = value[idx]
+    if (row.id) onRemoveId?.(row.id)
+    onChange(value.filter((_, i) => i !== idx))
+  }
   const add = () =>
     onChange([
       ...value,
       {
+        id: null,
         key: `co-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: '',
         department_id: null,

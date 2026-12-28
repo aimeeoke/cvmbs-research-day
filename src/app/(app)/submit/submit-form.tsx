@@ -97,6 +97,7 @@ type Props = {
 }
 
 type PresenterFields = {
+  id: string | null
   name: string
   email: string
   profile_id: string | null
@@ -131,6 +132,11 @@ type FormState = {
   // Printed-byline override. Persisted to submissions.byline. Empty string
   // means "no override" — UI falls back to the computed suggestion.
   byline: string
+  // Accumulated ids of author rows the user explicitly removed this session.
+  // Coauthor X button appends via onRemoveId; mentor slot clearing is detected
+  // at serialize time and appended there. Sent to the server as removed_author_ids
+  // so the diff-based save can distinguish intentional deletes from silent drops.
+  removed_author_ids: string[]
 }
 
 const CLASSIFICATION_OPTIONS = [
@@ -251,6 +257,7 @@ function deserialize(initial: SubmissionInput): FormState {
     previous_format: initial.previous_format,
     presenter_previous_rd_count: initial.presenter_previous_rd_count,
     presenter: {
+      id: presenterRow?.id ?? null,
       name: presenterRow?.display_name ?? '',
       email: presenterRow?.email ?? '',
       profile_id: presenterRow?.profile_id ?? null,
@@ -261,6 +268,7 @@ function deserialize(initial: SubmissionInput): FormState {
     // back to 'not_listed' when an existing row was previously saved that way
     // (no faculty_id set).
     mentor_cvmbs_1: {
+      id: cvmbs1Row?.id ?? null,
       mode: cvmbs1Row && !cvmbs1Row.faculty_id ? 'not_listed' : 'picker',
       faculty_id: cvmbs1Row?.faculty_id ?? null,
       name: cvmbs1Row?.display_name ?? '',
@@ -269,6 +277,7 @@ function deserialize(initial: SubmissionInput): FormState {
       email: cvmbs1Row?.email ?? '',
     },
     mentor_cvmbs_2: {
+      id: cvmbs2Row?.id ?? null,
       mode: cvmbs2Row && !cvmbs2Row.faculty_id ? 'not_listed' : 'picker',
       faculty_id: cvmbs2Row?.faculty_id ?? null,
       name: cvmbs2Row?.display_name ?? '',
@@ -278,6 +287,7 @@ function deserialize(initial: SubmissionInput): FormState {
     },
     mentor_3: loadMentor3(externalRow ?? null),
     coauthors: coauthorRows.map((c, i) => ({
+      id: c.id ?? null,
       key: `co-load-${i}`,
       name: c.display_name ?? '',
       department_id: c.department_id ?? null,
@@ -285,6 +295,7 @@ function deserialize(initial: SubmissionInput): FormState {
       email: c.email ?? '',
     })),
     byline: initial.byline ?? '',
+    removed_author_ids: [],
   }
 }
 
@@ -340,8 +351,13 @@ function resolveMentorSlots(mentorRows: AuthorInput[]): {
   }
 }
 
-function serializeAuthors(state: FormState): AuthorInput[] {
+function serializeAuthors(state: FormState): {
+  authors: AuthorInput[]
+  removedIds: string[]
+} {
   const authors: AuthorInput[] = []
+  // Start from the ids already accumulated via coauthor X button clicks.
+  const removedIds: string[] = [...state.removed_author_ids]
   let pos = 1
   const push = (row: Omit<AuthorInput, 'position'>) => {
     authors.push({ ...row, position: pos++ })
@@ -349,6 +365,7 @@ function serializeAuthors(state: FormState): AuthorInput[] {
 
   if (state.presenter.name.trim()) {
     push({
+      id: state.presenter.id,
       profile_id: state.presenter.profile_id,
       faculty_id: state.presenter.faculty_id,
       display_name: state.presenter.name.trim(),
@@ -360,11 +377,16 @@ function serializeAuthors(state: FormState): AuthorInput[] {
       is_mentor: false,
       mentor_slot: null,
     })
+  } else if (state.presenter.id) {
+    // Presenter slot was loaded from DB but name has been cleared — treat as
+    // an intentional removal on a draft save.
+    removedIds.push(state.presenter.id)
   }
 
   for (const c of state.coauthors) {
     if (c.name.trim()) {
       push({
+        id: c.id,
         profile_id: null,
         faculty_id: null,
         display_name: c.name.trim(),
@@ -375,6 +397,10 @@ function serializeAuthors(state: FormState): AuthorInput[] {
         is_mentor: false,
         mentor_slot: null,
       })
+    } else if (c.id && !removedIds.includes(c.id)) {
+      // Name blanked on a row that was loaded from DB and not yet X'd — still
+      // treat as a removal so the server doesn't see it as "unaccounted".
+      removedIds.push(c.id)
     }
   }
 
@@ -391,6 +417,7 @@ function serializeAuthors(state: FormState): AuthorInput[] {
     const hasFaculty = m.mode === 'picker' && !!m.faculty_id
     if (hasName || hasFaculty) {
       push({
+        id: m.id,
         profile_id: null,
         faculty_id: m.mode === 'picker' ? m.faculty_id : null,
         display_name: m.name.trim() || null,
@@ -411,10 +438,13 @@ function serializeAuthors(state: FormState): AuthorInput[] {
         is_mentor: true,
         mentor_slot: slot,
       })
+    } else if (m.id) {
+      // Slot was loaded from DB but is now empty — intentional removal.
+      removedIds.push(m.id)
     }
   }
 
-  return authors
+  return { authors, removedIds }
 }
 
 // Load Mentor 3 from a saved row. Shares shape with Mentors 1 & 2 now; legacy
@@ -423,6 +453,7 @@ function serializeAuthors(state: FormState): AuthorInput[] {
 function loadMentor3(row: AuthorInput | null): MentorCvmbsState {
   if (!row) {
     return {
+      id: null,
       mode: 'picker',
       faculty_id: null,
       name: '',
@@ -437,6 +468,7 @@ function loadMentor3(row: AuthorInput | null): MentorCvmbsState {
   const hasNewShape = !!row.affiliation || !!row.department_id
   if (hasFacultyLink) {
     return {
+      id: row.id ?? null,
       mode: 'picker',
       faculty_id: row.faculty_id,
       name: raw,
@@ -447,6 +479,7 @@ function loadMentor3(row: AuthorInput | null): MentorCvmbsState {
   }
   if (hasNewShape) {
     return {
+      id: row.id ?? null,
       mode: 'not_listed',
       faculty_id: null,
       name: raw,
@@ -459,6 +492,7 @@ function loadMentor3(row: AuthorInput | null): MentorCvmbsState {
   const idx = raw.indexOf(LEGACY_OTHER_MENTOR_SEP)
   if (idx === -1) {
     return {
+      id: row.id ?? null,
       mode: 'not_listed',
       faculty_id: null,
       name: raw,
@@ -468,6 +502,7 @@ function loadMentor3(row: AuthorInput | null): MentorCvmbsState {
     }
   }
   return {
+    id: row.id ?? null,
     mode: 'not_listed',
     faculty_id: null,
     name: raw.slice(0, idx),
@@ -670,24 +705,28 @@ export function SubmitForm(props: Props) {
 
   const patch = (p: Partial<FormState>) => setState((s) => ({ ...s, ...p }))
 
-  const toSubmissionInput = (s: FormState): SubmissionInput => ({
-    title: s.title,
-    abstract: s.abstract,
-    classification: s.classification,
-    department_id: s.department_id,
-    program: s.program,
-    research_type: s.research_type,
-    research_stage: s.research_stage,
-    funding: s.funding,
-    affiliations: s.affiliations,
-    preferred_presentation_type: s.preferred_presentation_type,
-    session_preference: s.session_preference,
-    previously_presented: s.previously_presented,
-    previous_format: s.previous_format,
-    presenter_previous_rd_count: s.presenter_previous_rd_count,
-    byline: s.byline.trim() === '' ? null : s.byline.trim(),
-    authors: serializeAuthors(s),
-  })
+  const toSubmissionInput = (s: FormState): SubmissionInput => {
+    const { authors, removedIds } = serializeAuthors(s)
+    return {
+      title: s.title,
+      abstract: s.abstract,
+      classification: s.classification,
+      department_id: s.department_id,
+      program: s.program,
+      research_type: s.research_type,
+      research_stage: s.research_stage,
+      funding: s.funding,
+      affiliations: s.affiliations,
+      preferred_presentation_type: s.preferred_presentation_type,
+      session_preference: s.session_preference,
+      previously_presented: s.previously_presented,
+      previous_format: s.previous_format,
+      presenter_previous_rd_count: s.presenter_previous_rd_count,
+      byline: s.byline.trim() === '' ? null : s.byline.trim(),
+      authors,
+      removed_author_ids: removedIds,
+    }
+  }
 
   const run = (
     fn: (
@@ -1080,6 +1119,9 @@ export function SubmitForm(props: Props) {
         <CoauthorList
           value={state.coauthors}
           onChange={(next) => patch({ coauthors: next })}
+          onRemoveId={(id) =>
+            patch({ removed_author_ids: [...state.removed_author_ids, id] })
+          }
           departments={props.departments}
           disabled={disabled}
         />

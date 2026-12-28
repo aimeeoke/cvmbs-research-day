@@ -170,6 +170,7 @@ export default async function SubmitPage({
 
   const initialAuthors: AuthorInput[] = rawAuthors
     .map((row) => row as {
+      id: string
       position: number
       profile_id: string | null
       faculty_id: string | null
@@ -183,6 +184,7 @@ export default async function SubmitPage({
     })
     .sort((a, b) => a.position - b.position)
     .map((a) => ({
+      id: a.id,
       position: a.position,
       profile_id: a.profile_id,
       faculty_id: a.faculty_id,
@@ -217,6 +219,7 @@ export default async function SubmitPage({
         .presenter_previous_rd_count ?? null,
     byline: (submission as { byline?: string | null }).byline ?? null,
     authors: initialAuthors,
+    removed_author_ids: [],
   }
 
   const userEmailLc = (user.email ?? '').toLowerCase()

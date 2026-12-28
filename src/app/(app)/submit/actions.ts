@@ -15,6 +15,11 @@ export type AuthorRole = 'author' | 'presenter' | 'mentor'
 export type MentorSlot = 'cvmbs_1' | 'cvmbs_2' | 'external'
 
 export type AuthorInput = {
+  // DB id for this row. Null for rows the user added in the form (not yet
+  // saved). Populated from submission_authors.id on load — enables the
+  // diff-based save (Dec 28 fix) so the server can distinguish kept rows,
+  // intentionally-removed rows, and silent drops.
+  id?: string | null
   position: number
   profile_id: string | null
   faculty_id: string | null
@@ -58,6 +63,11 @@ export type SubmissionInput = {
   // on legacy rows; UI falls back to computing a suggestion from authors.
   byline: string | null
   authors: AuthorInput[]
+  // DB ids of author rows the user explicitly removed (coauthor X button, or
+  // clearing a mentor slot that had a loaded id). The server uses this list to
+  // distinguish intentional deletes from silent drops — if an existing id
+  // appears in neither `authors` (by id) nor here, the save is aborted.
+  removed_author_ids: string[]
 }
 
 async function requireUser() {
@@ -334,74 +344,113 @@ async function persistSubmission(
   }
   const nextUpdatedAt = updatedRow.updated_at as string
 
-  // Author rows: mentors + presenters can edit the author list through
-  // the finalize deadline. Two layered safety nets guard the DELETE+INSERT:
-  //
-  //   1. Empty-list skip (Dec 14 fix) — if the incoming list serializes to
-  //      empty but the DB has rows, treat it as "no author change" and skip
-  //      the wipe.
-  //   2. Missing-presenter abort (Dec 18 fix) — if the incoming list is
-  //      non-empty but is missing a presenter row while the DB has one,
-  //      something went wrong in deserialize/serialize (stale form, RLS
-  //      hiding rows, slot-resolution dropping rows) and the save would
-  //      silently wipe real author data. Abort with a clear error instead.
-  //
-  // Dec 18 also fixed the underlying RLS that was hiding author rows from
-  // non-admin viewers on finalized/withdrawn submissions — see migration
-  // 2026-12-18_submission_authors_select_rls_fix.sql. The missing-presenter
-  // safety net stays in place as defense-in-depth.
-  const validAuthors = input.authors
-    .filter((a) => a.profile_id || a.faculty_id || (a.display_name && a.display_name.trim()))
-    .map((a, i) => ({
-      submission_id: submissionId,
-      position: i + 1,
-      profile_id: a.profile_id,
-      faculty_id: a.faculty_id,
-      display_name: a.display_name?.trim() || null,
-      email: a.email?.trim().toLowerCase() || null,
-      department_id: a.department_id ?? null,
-      affiliation: a.affiliation?.trim() || null,
-      is_presenter: !!a.is_presenter,
-      is_mentor: !!a.is_mentor,
-      mentor_slot: a.is_mentor ? a.mentor_slot ?? null : null,
-    }))
-
-  const { data: existingAuthors } = await supabase
+  // Diff-based author save (Dec 28 fix). Each author row carries its DB id
+  // end-to-end (load → form state → serialize → server). The server partitions
+  // existing rows into "kept", "intentionally removed", or "unaccounted" — only
+  // the last category triggers an abort, so silent drops never become silent wipes.
+  const { data: existingAuthors, error: exErr } = await supabase
     .from('submission_authors')
-    .select('id, is_presenter, is_mentor')
+    .select('id')
     .eq('submission_id', submissionId)
 
-  const existingCount = existingAuthors?.length ?? 0
-  const existingHasPresenter = !!existingAuthors?.some((a) => a.is_presenter)
+  if (exErr) throw new Error(exErr.message)
 
-  if (validAuthors.length === 0) {
-    if (existingCount > 0) {
-      // Silent skip — the submission's title/abstract/etc. are already
-      // persisted (updated_at already advanced above); we just don't blow
-      // away the author rows.
-      return nextUpdatedAt
-    }
-  } else {
-    const incomingHasPresenter = validAuthors.some((a) => a.is_presenter)
-    if (existingHasPresenter && !incomingHasPresenter) {
+  const existingIds = new Set(
+    (existingAuthors ?? []).map((r) => r.id as string)
+  )
+
+  // Partition incoming rows: those with an existing DB id vs. brand-new rows.
+  const kept = input.authors.filter((a) => a.id)
+  const inserts = input.authors.filter((a) => !a.id)
+  const keptIds = new Set(kept.map((a) => a.id as string))
+  const declaredRemoved = new Set(input.removed_author_ids ?? [])
+
+  // Guard: a row cannot be both kept and removed in the same save.
+  for (const id of keptIds) {
+    if (declaredRemoved.has(id)) {
       throw new Error(
-        'Save aborted: the form is out of sync with the database — the presenter row is missing from the save, but the database has one. ' +
-          'Reload this page and try again. If the problem persists, contact the Research Day admin.'
+        'Save aborted: an author row is marked both kept and removed. Reload this page and try again.'
       )
     }
   }
 
-  const { error: delErr } = await supabase
-    .from('submission_authors')
-    .delete()
-    .eq('submission_id', submissionId)
+  // Guard: client wants to update a row the DB no longer has — someone else
+  // deleted it between page load and this save. The updated_at concurrency
+  // check should have fired first; this is defense-in-depth.
+  for (const id of keptIds) {
+    if (!existingIds.has(id)) {
+      throw new Error(
+        'Save aborted: this abstract was edited by someone else while you had it open. Reload to see the latest version.'
+      )
+    }
+  }
 
-  if (delErr) throw new Error(delErr.message)
+  // Core safety net: every existing DB row must be accounted for — either
+  // present in the kept set or declared removed. If an existing id falls into
+  // neither bucket, the client silently dropped a row (deserialization bug,
+  // stale form, etc.). Abort rather than wipe.
+  const unaccounted: string[] = []
+  for (const id of existingIds) {
+    if (!keptIds.has(id) && !declaredRemoved.has(id)) {
+      unaccounted.push(id)
+    }
+  }
+  if (unaccounted.length > 0) {
+    throw new Error(
+      `Save aborted: ${unaccounted.length} author row(s) would be silently deleted. ` +
+        'This usually means the form is out of sync with the database. ' +
+        'Reload this page and try again. If the problem persists, contact the Research Day admin.'
+    )
+  }
 
-  if (validAuthors.length > 0) {
+  // Apply the diff: DELETE removed, UPDATE kept, INSERT new.
+  if (declaredRemoved.size > 0) {
+    const { error: delErr } = await supabase
+      .from('submission_authors')
+      .delete()
+      .in('id', Array.from(declaredRemoved))
+      .eq('submission_id', submissionId)
+    if (delErr) throw new Error(delErr.message)
+  }
+
+  for (const row of kept) {
+    const { error: updErr } = await supabase
+      .from('submission_authors')
+      .update({
+        position: row.position,
+        profile_id: row.profile_id,
+        faculty_id: row.faculty_id,
+        display_name: row.display_name?.trim() || null,
+        email: row.email?.trim().toLowerCase() || null,
+        department_id: row.department_id ?? null,
+        affiliation: row.affiliation?.trim() || null,
+        is_presenter: !!row.is_presenter,
+        is_mentor: !!row.is_mentor,
+        mentor_slot: row.is_mentor ? row.mentor_slot ?? null : null,
+      })
+      .eq('id', row.id as string)
+      .eq('submission_id', submissionId)
+    if (updErr) throw new Error(updErr.message)
+  }
+
+  if (inserts.length > 0) {
     const { error: insErr } = await supabase
       .from('submission_authors')
-      .insert(validAuthors)
+      .insert(
+        inserts.map((row) => ({
+          submission_id: submissionId,
+          position: row.position,
+          profile_id: row.profile_id,
+          faculty_id: row.faculty_id,
+          display_name: row.display_name?.trim() || null,
+          email: row.email?.trim().toLowerCase() || null,
+          department_id: row.department_id ?? null,
+          affiliation: row.affiliation?.trim() || null,
+          is_presenter: !!row.is_presenter,
+          is_mentor: !!row.is_mentor,
+          mentor_slot: row.is_mentor ? row.mentor_slot ?? null : null,
+        }))
+      )
     if (insErr) throw new Error(insErr.message)
   }
 

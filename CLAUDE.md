@@ -47,7 +47,6 @@ Four-day arc (Dec 25 → 28). Working tree has uncommitted leaderboard changes (
   and `src/app/(app)/submit/submit-form.tsx:1434`. Fix: wrap in `useMemo` or
   move to a server-side computed prop when either file is next touched.
 - PR #4 (Dependabot sanitize-html) should be closed.
-- Green-pipette primary-mentor work is in progress — see `tasks/green-pipette-primary-mentor-resume.md`.
 
 ---
 
@@ -68,7 +67,7 @@ Four-day arc (Dec 25 → 28). Working tree has uncommitted leaderboard changes (
 - Picker-mode mentors who typed without clicking a suggestion produce NULL
   `faculty_id` rows — form must block submitting without a clicked suggestion.
 - Not-listed mentors MUST supply an email (only path 4 for non-faculty mentors).
-- **Only the submitter and admin/committee can rewrite `submission_authors`.**
+- **Only the submitter, mentors and admin/committee can rewrite `submission_authors`.**
   Enforced in `persistSubmission`. Do not remove this gate — the UI lock alone
   isn't sufficient.
 

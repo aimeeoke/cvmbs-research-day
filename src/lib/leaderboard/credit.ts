@@ -1,101 +1,62 @@
-// Shared department-credit function (Part 3.1 of the committee leaderboard
-// doc). Every competition that credits points to departments — Green Pipette,
-// Golden Pipette (as weights on the per-presenter averages), and Department
+// Shared department-credit function for leaderboard scoring. Every
+// competition that credits points to departments — Green Pipette, Golden
+// Pipette (as weights on the per-presenter averages), and Department
 // Turnout — reads from this.
 //
-// The rules in plain English:
-//   1. For each mentor, work out their "credit department":
-//      - CVMBS mentor (faculty_id present, dept in the 4) → their department.
-//      - External (non-CSU) OR CSU-but-not-CVMBS mentor → the student's
-//        degree department IF it's one of the 4; otherwise ignored.
-//   2. Collect the DISTINCT credit departments.
-//   3. Split credit:
-//      - split_mode='equal_by_department' (default): equal shares per distinct dept.
-//      - split_mode='by_mentor': shares proportional to how many mentors landed
-//        in each credit dept (committee's "67/33" example).
-//   4. If no department qualifies, needsReview=true and the abstract contributes
-//      to no one. Admin "needs review" list should flag these.
+// The rule (Dec 28, 2026 rewrite):
+//   1. Find the abstract's Faculty Mentor 1 (mentor_slot='cvmbs_1').
+//   2. If that mentor is CVMBS faculty with a known CVMBS department →
+//      100% of the abstract's points go to that department.
+//   3. Otherwise → needsReview=true, abstract contributes to no one.
 //
-// Encoding notes:
-//   - A CVMBS-linked mentor is `faculty_id !== null` AND their
-//     faculty.department_id is one of the 4. In the current data model all
-//     linked faculty are CVMBS, so faculty_id !== null is a sufficient proxy
-//     — but we still require a non-null department_id to be safe.
-//   - A "non-CVMBS" mentor is anyone else: faculty_id null (free-text /
-//     external) or faculty_id present but no department. User confirmed we
-//     treat these the same for crediting (external for the purposes of this
-//     function).
+// The previous version split across all CVMBS mentor departments with a
+// configurable split_mode. That knob and its config column were removed
+// (migration 2026-12-28_leaderboard_split_mode_drop.sql) along with the
+// per-mentor list input — this function only cares about the primary.
+//
+// Return shape is kept identical (shares + needsReview) so existing
+// point-distribution loops in callers don't need changes beyond the input
+// they pass.
 
-export type MentorForCredit = {
-  /** CVMBS faculty department, or null if this mentor is external / outside CVMBS. */
+export type PrimaryMentor = {
+  /** CVMBS faculty department id, or null if this mentor is external, non-
+   *  CVMBS, or a faculty row with no department. */
   cvmbsDepartmentId: string | null
 }
 
 export type CreditInput = {
-  mentors: MentorForCredit[]
-  /** Presenter's degree department (submissions.department_id). Null if the
-   *  presenter is in a cross-college program (DVM, undergrad) with no CVMBS dept. */
-  studentDepartmentId: string | null
-}
-
-export type CreditConfig = {
-  splitMode: 'equal_by_department' | 'by_mentor'
+  /** The Faculty Mentor 1 row, or null if the abstract has no such mentor. */
+  primaryMentor: PrimaryMentor | null
 }
 
 export type CreditOutput = {
-  /** Department id → share in [0, 1]. Sums to 1 unless needsReview. */
+  /** Department id → share. Has either 0 entries (needs review) or 1 entry
+   *  with share=1. The shape is a map rather than a single id so callers'
+   *  existing distribution loops keep working unchanged. */
   shares: Record<string, number>
-  /** True when no mentor contributed a creditable department. Admin should see this. */
+  /** True when the abstract contributes to no department. Admin should see
+   *  this count surfaced on the leaderboard card. */
   needsReview: boolean
 }
 
-export function computeDepartmentCredit(
-  input: CreditInput,
-  config: CreditConfig
-): CreditOutput {
-  const credits: (string | null)[] = input.mentors.map((m) => {
-    if (m.cvmbsDepartmentId) return m.cvmbsDepartmentId
-    // External or non-CVMBS → fall back to the student's degree dept.
-    return input.studentDepartmentId
-  })
-
-  const effective = credits.filter((d): d is string => !!d)
-  if (effective.length === 0) return { shares: {}, needsReview: true }
-
-  if (config.splitMode === 'by_mentor') {
-    const shares: Record<string, number> = {}
-    for (const d of effective) shares[d] = (shares[d] ?? 0) + 1 / effective.length
-    return { shares, needsReview: false }
-  }
-
-  // equal_by_department (default)
-  const distinct = Array.from(new Set(effective))
-  const share = 1 / distinct.length
-  const shares: Record<string, number> = {}
-  for (const d of distinct) shares[d] = share
-  return { shares, needsReview: false }
+export function computeDepartmentCredit(input: CreditInput): CreditOutput {
+  const deptId = input.primaryMentor?.cvmbsDepartmentId ?? null
+  if (!deptId) return { shares: {}, needsReview: true }
+  return { shares: { [deptId]: 1 }, needsReview: false }
 }
 
 // ============================================
-// Worked examples from the committee doc (Part 3.1).
-// These are documentation — run them in a REPL to verify behaviour.
+// Worked examples:
 //
-// MIP = 'mip-id', BMS = 'bms-id', CS = 'cs-id', ERHS = 'erhs-id'.
+// 1. Faculty Mentor 1 is a MIP faculty:
+//    { primaryMentor: { cvmbsDepartmentId: 'mip-id' } }
+//    → { shares: { 'mip-id': 1 }, needsReview: false }
 //
-// 1. "2 MIP mentors + 1 BMS mentor", equal_by_department:
-//    { mentors: [{MIP},{MIP},{BMS}], studentDepartmentId: 'any' },
-//    config: { splitMode: 'equal_by_department' }
-//    → { shares: { MIP: 0.5, BMS: 0.5 }, needsReview: false }
+// 2. Faculty Mentor 1 is "Not listed" (no faculty_id):
+//    { primaryMentor: { cvmbsDepartmentId: null } }
+//    → { shares: {}, needsReview: true }
 //
-// 2. Same input, by_mentor:
-//    → { shares: { MIP: 0.667, BMS: 0.333 }, needsReview: false }
-//
-// 3. External mentor + DVM student (no CVMBS dept):
-//    { mentors: [{null}], studentDepartmentId: null }
-//    → { shares: {}, needsReview: true }  ← flag to admin
-//
-// 4. CSU-but-not-CVMBS mentor + MS student in BMS:
-//    { mentors: [{null}], studentDepartmentId: 'bms-id' },
-//    config: equal_by_department
-//    → { shares: { BMS: 1 }, needsReview: false }
+// 3. No Faculty Mentor 1 at all (legacy draft or malformed):
+//    { primaryMentor: null }
+//    → { shares: {}, needsReview: true }
 // ============================================

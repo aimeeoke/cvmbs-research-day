@@ -13,7 +13,6 @@ export type LeaderboardConfigUpdate = {
   awards_dark_at: string | null
   champions_published_at: string | null
   ambassador_cap: number
-  split_mode: 'equal_by_department' | 'by_mentor'
   show_thermometer: boolean
   show_guild_showdown: boolean
   show_green_pipette: boolean

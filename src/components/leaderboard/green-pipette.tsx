@@ -79,11 +79,6 @@ export default function GreenPipette({ result }: Props) {
         </Link>
       </div>
 
-      {result.needsReviewCount > 0 && (
-        <p className="text-xs text-gray-500">
-          {result.needsReviewCount} abstract{result.needsReviewCount === 1 ? '' : 's'} contributed to no department (no CVMBS mentor + no CVMBS presenter dept).
-        </p>
-      )}
     </section>
   )
 }

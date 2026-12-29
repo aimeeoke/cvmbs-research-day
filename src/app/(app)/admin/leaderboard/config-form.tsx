@@ -96,23 +96,6 @@ export default function LeaderboardConfigForm({ initial }: Props) {
           value={state.ambassador_cap}
           onChange={(v) => patch({ ambassador_cap: v })}
         />
-        <div className="flex flex-col gap-1">
-          <label className="text-xs font-medium text-gray-700">
-            Department credit split mode
-          </label>
-          <select
-            value={state.split_mode}
-            onChange={(e) =>
-              patch({ split_mode: e.target.value as 'equal_by_department' | 'by_mentor' })
-            }
-            className="border border-gray-300 rounded-md px-2 py-1.5 text-sm"
-          >
-            <option value="equal_by_department">
-              Equal by distinct department (committee default)
-            </option>
-            <option value="by_mentor">By mentor count</option>
-          </select>
-        </div>
       </Section>
 
       <Section title="Guild Showdown — 2026 cohort sizes">

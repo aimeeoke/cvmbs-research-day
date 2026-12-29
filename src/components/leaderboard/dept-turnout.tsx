@@ -71,12 +71,6 @@ export default function DeptTurnout({ result }: Props) {
         </p>
       )}
 
-      {result.needsReviewCount > 0 && (
-        <p className="font-mono text-[11px] text-gray-500">
-          {result.needsReviewCount} abstract{result.needsReviewCount === 1 ? '' : 's'}{' '}
-          couldn&apos;t be credited to a CVMBS department (external mentors + non-CVMBS presenter).
-        </p>
-      )}
     </section>
   )
 }

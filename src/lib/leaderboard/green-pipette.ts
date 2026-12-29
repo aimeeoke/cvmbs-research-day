@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { nameMatchKey } from '@/lib/name-match'
 import { computeDepartmentCredit } from './credit'
 import { getLeaderboardConfig } from './config'
 
@@ -7,14 +8,17 @@ import { getLeaderboardConfig } from './config'
  *
  * For each non-withdrawn submission on the active event:
  *   project_pts = min(10 × certified_authors_on_this_abstract, cap)
- * Points are credited to departments using the shared Part 3.1 function
- * (same mentor-based rule as Golden Pipette and Dept Turnout).
+ * Points are credited to the department of Faculty Mentor 1 only
+ * (Dec 28, 2026 rule change — see computeDepartmentCredit).
  *
  * Certified = ambassador cert with verified_at IS NOT NULL. Matching the
- * cert to an author on the abstract uses profile_id OR email OR
- * (via a mentor's faculty_id) the roster email. Name-only matches
- * (CSV-loaded MGL rows with no email) are a known gap — those are
- * resolved manually via /admin/names before Nov 18.
+ * cert to an author on the abstract uses, in order:
+ *   1. profile_id (author's linked profile matches cert's profile_id)
+ *   2. author email OR faculty roster email (via faculty_id)
+ *   3. nameMatchKey (lastName|first3) — covers CSV-loaded MGL rows that
+ *      have no email, matching them against the author's display_name
+ *      or the linked faculty's full_name
+ * An author with multiple possible matches only counts once per abstract.
  *
  * The leaderboard also shows "+N ambassadors this week" from the count
  * of certs whose verified_at falls in the last 7 days.
@@ -74,34 +78,42 @@ export async function getGreenPipette(): Promise<GreenPipetteResult> {
   if (!event) return empty()
 
   // Load every verified ambassador cert in one shot. Small table — fine to
-  // scan in memory to build matcher sets.
+  // scan in memory to build matcher sets. The name-key set covers the 151
+  // preloaded MGL ambassadors that have no email (CSV import).
   const { data: certRows } = await supabase
     .from('certifications')
-    .select('profile_id, email, verified_at')
+    .select('profile_id, email, first_name, last_name, verified_at')
     .eq('kind', 'ambassador')
     .not('verified_at', 'is', null)
 
   const certByProfile = new Set<string>()
   const certByEmail = new Set<string>()
+  const certByNameKey = new Set<string>()
   const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
   let newThisWeek = 0
   for (const c of certRows ?? []) {
     if (c.profile_id) certByProfile.add(c.profile_id as string)
     if (c.email) certByEmail.add((c.email as string).toLowerCase())
+    const nk = nameMatchKey(
+      c.first_name as string | null,
+      c.last_name as string | null
+    )
+    if (nk) certByNameKey.add(nk)
     if (c.verified_at && new Date(c.verified_at as string).getTime() >= weekAgo) {
       newThisWeek++
     }
   }
 
   // Load every non-withdrawn submission for the active event along with
-  // its authors and (via faculty_id) the mentor's dept + roster email.
+  // its authors and (via faculty_id) the mentor's dept + roster email + name.
   const { data: subs } = await supabase
     .from('submissions')
     .select(
       `id, department_id, status,
        submission_authors (
          profile_id, email, is_mentor, is_presenter, faculty_id,
-         faculty:faculty_id ( department_id, email )
+         display_name, mentor_slot,
+         faculty:faculty_id ( department_id, email, full_name )
        )`
     )
     .eq('event_id', event.id)
@@ -115,7 +127,13 @@ export async function getGreenPipette(): Promise<GreenPipetteResult> {
     is_mentor: boolean
     is_presenter: boolean
     faculty_id: string | null
-    faculty: { department_id: string | null; email: string | null } | null
+    display_name: string | null
+    mentor_slot: 'cvmbs_1' | 'cvmbs_2' | 'external' | null
+    faculty: {
+      department_id: string | null
+      email: string | null
+      full_name: string | null
+    } | null
   }
 
   const deptTotals = new Map<string, { points: number; projects: Set<string> }>()
@@ -143,6 +161,21 @@ export async function getGreenPipette(): Promise<GreenPipetteResult> {
         matchedIdentities.add(`e:${facultyEmailLc}`)
         continue
       }
+      // Name-match fallback: covers CSV-loaded MGL ambassadors that have no
+      // email. Prefer the linked faculty's canonical full_name when present
+      // (handles preferred-name typing in display_name); otherwise parse
+      // display_name directly.
+      const nameSource = a.faculty?.full_name ?? a.display_name ?? ''
+      const parts = nameSource.trim().split(/\s+/).filter(Boolean)
+      if (parts.length >= 2) {
+        const last = parts[parts.length - 1]
+        const first = parts.slice(0, -1).join(' ')
+        const nk = nameMatchKey(first, last)
+        if (nk && certByNameKey.has(nk)) {
+          matchedIdentities.add(`n:${nk}`)
+          continue
+        }
+      }
     }
 
     const certCount = matchedIdentities.size
@@ -151,18 +184,16 @@ export async function getGreenPipette(): Promise<GreenPipetteResult> {
     const uncapped = 10 * certCount
     const projectPts = Math.min(uncapped, config.ambassador_cap)
 
-    // Compute dept shares via the shared F2 function.
-    const mentorInputs = authors
-      .filter((a) => a.is_mentor)
-      .map((a) => ({ cvmbsDepartmentId: a.faculty?.department_id ?? null }))
-
-    const credit = computeDepartmentCredit(
-      {
-        mentors: mentorInputs,
-        studentDepartmentId: (s as { department_id: string | null }).department_id,
-      },
-      { splitMode: config.split_mode }
+    // Credit this abstract to Faculty Mentor 1's CVMBS department only
+    // (Dec 28, 2026 rule — no more splitting across mentors).
+    const primaryMentor = authors.find(
+      (a) => a.is_mentor && a.mentor_slot === 'cvmbs_1'
     )
+    const credit = computeDepartmentCredit({
+      primaryMentor: primaryMentor
+        ? { cvmbsDepartmentId: primaryMentor.faculty?.department_id ?? null }
+        : null,
+    })
 
     if (credit.needsReview) {
       needsReview++

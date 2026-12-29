@@ -1,17 +1,14 @@
 import { createClient } from '@/lib/supabase/server'
 import { computeDepartmentCredit } from './credit'
-import { getLeaderboardConfig } from './config'
 
 /**
  * Dept Turnout (committee doc Part 1 · item 10).
  *
  * "Number of presenters per department, using department shares, as bars."
  *
- * Each abstract contributes 1.0 of presenter weight, distributed across
- * CVMBS departments via the shared Part 3.1 credit function — identical
- * split to Green Pipette and Golden Pipette weights. The sum of the four
- * dept totals across every creditable abstract roughly equals the number
- * of credited abstracts (minus any that landed in `needsReview`).
+ * Each abstract contributes 1.0 of presenter weight to Faculty Mentor 1's
+ * CVMBS department (Dec 28, 2026 rule change — see computeDepartmentCredit).
+ * Abstracts whose Mentor 1 isn't a CVMBS faculty land in needsReview.
  *
  * Counting lifecycle matches Platinum Mentoring + the thermometer:
  *   - Drafts mode (pre-finalize_deadline_at): count draft + submitted
@@ -39,7 +36,6 @@ export async function getDeptTurnout(
   now: Date = new Date()
 ): Promise<DeptTurnoutResult> {
   const supabase = await createClient()
-  const config = await getLeaderboardConfig()
 
   const [{ data: event }, { data: depts }] = await Promise.all([
     supabase
@@ -89,7 +85,7 @@ export async function getDeptTurnout(
     .select(
       `id, department_id, status,
        submission_authors (
-         is_mentor, faculty_id,
+         is_mentor, faculty_id, mentor_slot,
          faculty:faculty_id ( department_id )
        )`
     )
@@ -106,6 +102,7 @@ export async function getDeptTurnout(
   type AuthorRow = {
     is_mentor: boolean
     faculty_id: string | null
+    mentor_slot: 'cvmbs_1' | 'cvmbs_2' | 'external' | null
     faculty: { department_id: string | null } | null
   }
 
@@ -117,17 +114,16 @@ export async function getDeptTurnout(
       ((s as unknown as { submission_authors: AuthorRow[] }).submission_authors ??
         []) as AuthorRow[]
 
-    const mentorInputs = authors
-      .filter((a) => a.is_mentor)
-      .map((a) => ({ cvmbsDepartmentId: a.faculty?.department_id ?? null }))
-
-    const credit = computeDepartmentCredit(
-      {
-        mentors: mentorInputs,
-        studentDepartmentId: (s as { department_id: string | null }).department_id,
-      },
-      { splitMode: config.split_mode }
+    // Credit this abstract to Faculty Mentor 1's CVMBS department only
+    // (Dec 28, 2026 rule — no more splitting across mentors).
+    const primaryMentor = authors.find(
+      (a) => a.is_mentor && a.mentor_slot === 'cvmbs_1'
     )
+    const credit = computeDepartmentCredit({
+      primaryMentor: primaryMentor
+        ? { cvmbsDepartmentId: primaryMentor.faculty?.department_id ?? null }
+        : null,
+    })
 
     if (credit.needsReview) {
       needsReview++

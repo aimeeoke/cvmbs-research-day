@@ -683,7 +683,7 @@ export function SubmitForm(props: Props) {
       status === 'withdrawn'
 
   // Mentors + presenters are allowed to edit their author list through
-  // the finalize deadline (Jan 4). The Dec 14 PM author-wipe bug was
+  // the finalize deadline (events.finalize_deadline_at). The Dec 14 PM author-wipe bug was
   // fixed at its root — the picker/presenter inputs no longer clear
   // faculty_id / profile_id on every keystroke — and a server-side
   // safety net skips the wholesale author replace if the incoming list
@@ -817,7 +817,7 @@ export function SubmitForm(props: Props) {
       )
     )
       return
-    run(finalizeSubmission, 'finalized', 'Submission finalized and locked.', null)
+    run(finalizeSubmission, 'finalized', 'Submission finalized and locked.', 'finalized')
   }
 
   const bylineSuggestion = computeSuggestedByline(state, props.facultyOptions)
@@ -1346,7 +1346,7 @@ export function SubmitForm(props: Props) {
               Submit draft
             </button>
           )}
-          {props.adminView && (
+          {(props.adminView || status === 'submitted') && (
             <button
               type="button"
               onClick={onFinalize}

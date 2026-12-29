@@ -238,6 +238,8 @@ function flashMessage(flash: string | undefined): string | null {
       return 'Draft saved. Your abstract is safe — come back and finish anytime.'
     case 'submitted':
       return 'Submitted! You can keep editing your abstract until the deadline.'
+    case 'finalized':
+      return 'Finalized and locked. No more edits — see you at Research Day!'
     default:
       return null
   }

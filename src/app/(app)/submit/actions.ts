@@ -413,6 +413,21 @@ async function persistSubmission(
     if (delErr) throw new Error(delErr.message)
   }
 
+  // Two-phase update on kept rows to avoid transient UNIQUE
+  // (submission_id, position) collisions. Adding a coauthor shifts mentor
+  // positions up (e.g. cvmbs_2: 3 → 4); setting cvmbs_1 to 3 while cvmbs_2
+  // still sits at 3 violates the unique key. Park every kept row at a
+  // disjoint negative position first, then set final positions + fields.
+  for (let i = 0; i < kept.length; i++) {
+    const row = kept[i]
+    const { error: parkErr } = await supabase
+      .from('submission_authors')
+      .update({ position: -(i + 1) })
+      .eq('id', row.id as string)
+      .eq('submission_id', submissionId)
+    if (parkErr) throw new Error(parkErr.message)
+  }
+
   for (const row of kept) {
     const { error: updErr } = await supabase
       .from('submission_authors')

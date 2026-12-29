@@ -8,45 +8,25 @@ A unified conference management platform for Colorado State University's College
 
 ## Progress & Next Steps
 
-### ▶️ Resume HERE — Dec 28, 2026 (badge stickers + scheduling tally + poster-number bulk load + dependabot sweep)
+### ▶️ Resume HERE — Dec 29, 2026 (author-save unique-key fix + Finalize for presenters)
 
-Four-day arc (Dec 25 → 28). Working tree has uncommitted leaderboard changes (green-pipette primary-mentor work in progress — see `tasks/green-pipette-primary-mentor-resume.md`).
+- **Author-save unique-key fix** (`f2ef4e3`). Adding a coauthor shifts mentor
+  positions up (e.g. cvmbs_2: 3 → 4); the diff-based save's single-pass UPDATE
+  hit `UNIQUE (submission_id, position)` and 500'd in prod. Fixed with a
+  two-phase update: park kept rows at negative positions first, then set
+  final positions. Any future change to `submission_authors` position math
+  must preserve this pattern.
+- **Finalize re-enabled for presenters/mentors** (`14c36b6`). Gated on
+  `status === 'submitted'` to preserve the Draft → Submit → Finalize staircase
+  (presenters got confused seeing Finalize on drafts last cycle). Admins
+  unchanged — see Finalize at any status.
 
-**Shipped in Dec 25–28 arc:**
-
-1. **Badge sticker tooling — three surfaces** (`9e71146`, `c264d54`, `7b7c8d5`).
-   - New shared helper `src/lib/leaderboard/abstract-effective-achievements.ts`
-     computes `(per-abstract compute + attendance - overrides)` in one place.
-     Green Ambassador is intentionally NOT here — it's a per-author cert
-     cross-reference handled only by `presenter-achievements.ts`.
-   - `/admin/badges` — top "Stickers to order" card grouped by family, plus a
-     compact two-column alphabetical presenter table (Presenter linked, Status
-     pill). **Do not add columns back — user explicitly asked for two columns.**
-   - `/admin/badges/[id]` — top "Stickers earned" chip row; keyword-hit panels
-     and grant/revoke buttons below unchanged.
-   - `/submit?id=...` — "Stickers earned" section below Presentation details.
-     Conditional prop — only shown when passed, so admin abstract review doesn't
-     show an empty section.
-
-2. **Scheduling per-session tally** (`341941e`). `/admin/scheduling` top replaced
-   with per-session grid grouped by time block. Amber callouts for unassigned
-   abstracts. Legacy free-text session values surface in an amber footer.
-
-3. **Bulk poster-number import** (`1cd3bd7`). `scripts/load-poster-numbers.mjs`
-   reads `docs/poster_numbers.csv` → `supabase/migrations/2026-12-27_load_poster_numbers.sql`.
-   194 of 195 landed; Lily Stevens #144 skipped (Excel sci-notation on numeric
-   hex ID) and entered manually. If this repeats: format the Abstract ID column
-   as **Text** in Excel before export.
-
-4. **Dependabot sweep** (`f3385f5`). `npm audit fix` — lockfile-only, no
-   `package.json` changes. `npm audit` now reports 0. PR #4 (Dependabot
-   sanitize-html) is now redundant — close with `@dependabot close`.
+Prior arcs → `docs/session-history.md`.
 
 **Still open:**
-- Pre-existing `Date.now()` lint warnings at `src/app/(app)/submit/page.tsx:149`
-  and `src/app/(app)/submit/submit-form.tsx:1434`. Fix: wrap in `useMemo` or
-  move to a server-side computed prop when either file is next touched.
-- PR #4 (Dependabot sanitize-html) should be closed.
+- `Date.now()` lint warnings at `src/app/(app)/submit/page.tsx:149` and
+  `src/app/(app)/submit/submit-form.tsx:1434`. Fix on next touch.
+- PR #4 (Dependabot sanitize-html) — close with `@dependabot close`.
 
 ---
 
